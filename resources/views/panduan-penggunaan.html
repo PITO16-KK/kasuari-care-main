@@ -1512,8 +1512,8 @@
                 name: 'Pimpinan Klinik (Owner)',
                 badgeColor: '#7c3aed',
                 creds: [
-                    { label: 'Email Login Owner', val: 'owner@rumahterapi.test' },
-                    { label: 'Password', val: 'password' }
+                    { label: 'Email Login Owner', val: 'owner@klinik.example' },
+                    { label: 'Password', val: '<kata sandi dari admin>' }
                 ],
                 modules: [
                     {
@@ -1524,7 +1524,7 @@
                         headline: 'Langkah 1: Login Owner & Mengenali 4 Kategori Menu di Sidebar Kiri',
                         desc: 'Sebagai Owner, Anda memegang akses penuh ke seluruh fitur klinik. Ketika baru login, perhatikan panel menu di sebelah kiri layar:',
                         steps: [
-                            { title: 'Buka Halaman Login & Masuk', text: 'Buka alamat website klinik, masukkan email <span class="ui-kbd">owner@rumahterapi.test</span> dan password <span class="ui-kbd">password</span>, lalu klik tombol <span class="ui-btn-badge">Masuk</span>.' },
+                            { title: 'Buka Halaman Login & Masuk', text: 'Buka alamat website klinik, masukkan email <span class="ui-kbd">owner@klinik.example</span> dan kata sandi akun Anda, lalu klik tombol <span class="ui-btn-badge">Masuk</span>.' },
                             { title: 'Cara Membuka Menu di Sidebar Kiri', text: 'Menu di sebelah kiri dikelompokkan ke dalam <b>4 kategori lipat</b> agar rapi: <b>1. Umum</b>, <b>2. Pasien & layanan</b>, <b>3. Operasional</b>, dan <b>4. Keuangan</b>.' },
                             { title: 'Klik Nama Kategori untuk Melihat Sub-Menu', text: 'Klik tulisan <span class="ui-kbd">Pasien & layanan ▾</span>, <span class="ui-kbd">Operasional ▾</span>, atau <span class="ui-kbd">Keuangan ▾</span> untuk membuka daftar menu di dalamnya.' }
                         ],
@@ -1583,7 +1583,7 @@
                         sidebarMenu: 'Terapis',
                         mockupTitle: 'Manajemen Akun & Profil Terapis',
                         mockupFields: [
-                            { label: '① Nama & Email Login', val: 'Putri Amelia, S.ST • terapis.to2@rumahterapi.test' },
+                            { label: '① Nama & Email Login', val: 'Putri Amelia, S.ST • terapis.ot@klinik.example' },
                             { label: '② Spesialisasi & No. STR', val: 'Terapi Okupasi • STR-OT-10007' },
                             { label: '③ Password Akun', val: 'Minimal 8 karakter' },
                             { label: '④ Tabel Daftar Terapis', val: 'Klik "Edit" untuk ubah profil / nonaktifkan' }
@@ -1672,9 +1672,9 @@
                 name: 'Admin Front Office & Kasir',
                 badgeColor: '#059669',
                 creds: [
-                    { label: 'Email Login Admin FO', val: 'admin@rumahterapi.test' },
-                    { label: 'Email Login Kasir', val: 'kasir@rumahterapi.test' },
-                    { label: 'Password', val: 'password' }
+                    { label: 'Email Login Admin FO', val: 'admin@klinik.example' },
+                    { label: 'Email Login Kasir', val: 'kasir@klinik.example' },
+                    { label: 'Password', val: '<kata sandi dari admin>' }
                 ],
                 modules: [
                     {
@@ -1808,10 +1808,8 @@
                 name: 'Terapis Spesialis (TW / OT / FT)',
                 badgeColor: '#2b4c7e',
                 creds: [
-                    { label: 'Terapis Demo', val: 'terapis@rumahterapi.test' },
-                    { label: 'Terapis Wicara (Siti)', val: 'terapis.tw1@rumahterapi.test' },
-                    { label: 'Terapis Okupasi (Budi)', val: 'terapis.to1@rumahterapi.test' },
-                    { label: 'Password Semua Terapis', val: 'password' }
+                    { label: 'Email Login Terapis', val: 'terapis@klinik.example' },
+                    { label: 'Password', val: '<kata sandi dari admin>' }
                 ],
                 modules: [
                     {
@@ -1822,7 +1820,7 @@
                         headline: 'Langkah 1: Melihat Jadwal Sesi Pribadi Hari Ini di Menu "Ringkasan"',
                         desc: 'Tampilan akun Terapis dirancang bersih dan fokus hanya pada pasien dan jadwal yang ditangani oleh terapis tersebut.',
                         steps: [
-                            { title: 'Login dengan Akun Terapis', text: 'Masuk dengan email terapis Anda (misal <span class="ui-kbd">terapis.tw1@rumahterapi.test</span>) dan password <span class="ui-kbd">password</span>.' },
+                            { title: 'Login dengan Akun Terapis', text: 'Masuk dengan email terapis Anda (misal <span class="ui-kbd">terapis@klinik.example</span>) dan kata sandi akun Anda.' },
                             { title: 'Pantau Kartu Ringkasan Kerja Hari Ini', text: 'Di halaman <b>Ringkasan</b>, Anda langsung melihat jumlah jadwal Anda hari ini serta jumlah laporan sesi yang masih berstatus draft/belum dikirim.' },
                             { title: 'Lihat Daftar Pasien Anda Hari Ini', text: 'Tabel jadwal di bawah menampilkan jam mulai, nama anak, nomor rekam medis, jenis terapi, ruangan, dan status kehadiran anak yang sudah dikonfirmasi Front Office.' }
                         ],

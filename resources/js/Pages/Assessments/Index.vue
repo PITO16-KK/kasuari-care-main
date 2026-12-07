@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { Link, usePage } from '@inertiajs/vue3';
 import { Banknote, ClipboardCheck, FileText, Plus } from '@lucide/vue';
 import MainLayout from '../../Layouts/MainLayout.vue';
+import { paginationLabel } from '../../utils/pagination';
 
 defineProps({ assessments: Object });
 
@@ -131,8 +132,8 @@ function assessmentDate(value) {
 
             <nav v-if="assessments?.links?.length > 3" aria-label="Halaman riwayat assessment" class="flex flex-wrap justify-center gap-1">
                 <template v-for="link in assessments.links" :key="link.label">
-                    <Link v-if="link.url" :href="link.url" preserve-scroll :aria-current="link.active ? 'page' : undefined" class="inline-flex min-h-11 items-center rounded-md border px-3 py-2 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'" v-html="link.label" />
-                    <span v-else class="inline-flex min-h-11 items-center rounded-md border border-slate-100 px-3 py-2 text-xs text-slate-400" v-html="link.label"></span>
+                    <Link v-if="link.url" :href="link.url" preserve-scroll :aria-current="link.active ? 'page' : undefined" class="inline-flex min-h-11 items-center rounded-md border px-3 py-2 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'">{{ paginationLabel(link.label) }}</Link>
+                    <span v-else class="inline-flex min-h-11 items-center rounded-md border border-slate-100 px-3 py-2 text-xs text-slate-400">{{ paginationLabel(link.label) }}</span>
                 </template>
             </nav>
         </div>

@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
 import { Stethoscope, UserRoundPlus } from '@lucide/vue';
 import MainLayout from '../../Layouts/MainLayout.vue';
+import { paginationLabel } from '../../utils/pagination';
 
 defineProps({ therapists: Object });
 
@@ -158,8 +159,8 @@ function update() {
                     <p class="text-xs text-slate-500">Menampilkan {{ therapists.from ?? 0 }}–{{ therapists.to ?? 0 }} dari {{ therapists.total }}</p>
                     <nav class="flex flex-wrap gap-1" aria-label="Halaman terapis">
                         <template v-for="link in therapists.links" :key="link.label">
-                            <Link v-if="link.url" :href="link.url" preserve-scroll class="rounded-lg border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'" v-html="link.label" />
-                            <span v-else class="rounded-lg border border-slate-100 px-3 py-2 text-xs text-slate-300" v-html="link.label"></span>
+                            <Link v-if="link.url" :href="link.url" preserve-scroll class="rounded-lg border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'">{{ paginationLabel(link.label) }}</Link>
+                            <span v-else class="rounded-lg border border-slate-100 px-3 py-2 text-xs text-slate-300">{{ paginationLabel(link.label) }}</span>
                         </template>
                     </nav>
                 </footer>

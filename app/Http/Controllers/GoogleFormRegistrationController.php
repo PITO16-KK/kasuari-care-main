@@ -7,20 +7,42 @@ use App\Models\PublicRegistration;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class GoogleFormRegistrationController extends Controller
 {
     public function store(Request $request): JsonResponse
     {
-        $configuredToken = config('services.google_forms.token', env('GOOGLE_FORMS_TOKEN', 'kasuari-care-gform-2026'));
-        $receivedToken = $request->header('X-Webhook-Token') ?? $request->query('token') ?? $request->input('token');
+        $configuredToken = config('services.google_forms.token');
 
-        if ($configuredToken && $receivedToken !== $configuredToken) {
+        if (! is_string($configuredToken) || strlen($configuredToken) < 32) {
+            return response()->json(['status' => 'error', 'message' => 'Webhook authentication is not configured.'], 503);
+        }
+
+        if (strlen($request->getContent()) > 262144) {
+            return response()->json(['status' => 'error', 'message' => 'Request payload is too large.'], 413);
+        }
+
+        $receivedToken = $request->header('X-Webhook-Token') ?? $request->bearerToken();
+
+        if (! is_string($receivedToken) || ! hash_equals($configuredToken, $receivedToken)) {
             return response()->json(['status' => 'error', 'message' => 'Token webhook tidak valid.'], 401);
         }
 
+        $validated = $request->validate([
+            'child_name' => ['nullable', 'string', 'max:160'],
+            'birth_date' => ['nullable', 'string', 'max:40'],
+            'address' => ['nullable', 'string', 'max:2000'],
+            'email' => ['nullable', 'email', 'max:180'],
+            'response_id' => ['nullable', 'string', 'max:255'],
+            'submitted_at' => ['nullable', 'string', 'max:64'],
+            'answers' => ['nullable', 'array', 'max:150'],
+            'responses' => ['nullable', 'array', 'max:150'],
+        ]);
+
         $payload = $request->all();
-        $answers = $payload['answers'] ?? $payload['responses'] ?? $payload;
+        $answers = $validated['answers'] ?? $validated['responses'] ?? $payload;
 
         $findAnswer = function (array $patterns) use ($answers): ?string {
             foreach ($answers as $question => $answer) {
@@ -38,8 +60,8 @@ class GoogleFormRegistrationController extends Controller
         };
 
         // Extract Child info
-        $childName = $findAnswer(['/nama\s*anak/i']) ?? $payload['child_name'] ?? 'Anak (Tanpa Nama)';
-        $rawBirthDate = $findAnswer(['/tanggal\s*lahir/i']) ?? $payload['birth_date'] ?? null;
+        $childName = Str::limit($findAnswer(['/nama\s*anak/i']) ?? $validated['child_name'] ?? 'Anak (Tanpa Nama)', 160, '');
+        $rawBirthDate = $findAnswer(['/tanggal\s*lahir/i']) ?? $validated['birth_date'] ?? null;
         $birthDate = null;
         if ($rawBirthDate) {
             try {
@@ -49,7 +71,10 @@ class GoogleFormRegistrationController extends Controller
             }
         }
 
-        $address = $findAnswer(['/alamat/i', '/tempat\s*tinggal/i']) ?? $payload['address'] ?? null;
+        $address = $findAnswer(['/alamat/i', '/tempat\s*tinggal/i']) ?? $validated['address'] ?? null;
+        if ($address !== null) {
+            $address = Str::limit($address, 2000, '');
+        }
 
         // Extract Parent info
         $motherInfo = $findAnswer(['/nama\s*ibu/i']);
@@ -94,13 +119,13 @@ class GoogleFormRegistrationController extends Controller
         }
 
         $complaint = $complaintParts !== []
-            ? implode(" | ", $complaintParts)
+            ? implode(' | ', $complaintParts)
             : 'Pendaftaran mandiri melalui Google Form Rekam Medis Anak';
 
         $submittedAt = now();
-        if (! empty($payload['submitted_at'])) {
+        if (! empty($validated['submitted_at'])) {
             try {
-                $submittedAt = Carbon::parse($payload['submitted_at']);
+                $submittedAt = Carbon::parse($validated['submitted_at']);
             } catch (\Throwable) {
                 $submittedAt = now();
             }
@@ -111,12 +136,12 @@ class GoogleFormRegistrationController extends Controller
             'child_name' => $childName,
             'birth_date' => $birthDate,
             'gender' => null,
-            'parent_name' => $parentName,
+            'parent_name' => Str::limit($parentName, 160, ''),
             'parent_relation' => $parentRelation,
-            'whatsapp' => $whatsapp ?? '-',
-            'email' => $payload['email'] ?? null,
+            'whatsapp' => Str::limit($whatsapp ?? '-', 30, ''),
+            'email' => $validated['email'] ?? null,
             'address' => $address,
-            'complaint' => $complaint,
+            'complaint' => Str::limit($complaint, 3000, ''),
             'status' => 'new',
             'submitted_at' => $submittedAt,
         ]);
@@ -128,15 +153,15 @@ class GoogleFormRegistrationController extends Controller
             foreach ($answers as $q => $a) {
                 if (is_string($q)) {
                     $otherAnswers[] = [
-                        'question' => $q,
-                        'answer' => is_array($a) ? implode(', ', $a) : (string) $a,
+                        'question' => Str::limit($q, 500, ''),
+                        'answer' => Str::limit(is_array($a) ? implode(', ', $a) : (string) $a, 20000, ''),
                     ];
                 }
             }
 
             $intake = PatientIntakeSubmission::create([
                 'source' => 'google_forms',
-                'response_id' => $payload['response_id'] ?? ('GFORM-'.now()->timestamp.'-'.rand(100, 999)),
+                'response_id' => $validated['response_id'] ?? ('GFORM-'.now()->timestamp.'-'.random_int(100, 999)),
                 'submitted_at' => $submittedAt,
                 'verification_status' => 'pending',
                 'child_data' => [
@@ -154,8 +179,11 @@ class GoogleFormRegistrationController extends Controller
                 ],
                 'other_answers' => $otherAnswers,
             ]);
-        } catch (\Throwable) {
-            // Non-blocking fallback
+        } catch (\Throwable $exception) {
+            Log::warning('Failed to mirror legacy Google Form registration into intake submission.', [
+                'registration_id' => $registration->id,
+                'error' => $exception->getMessage(),
+            ]);
         }
 
         return response()->json([

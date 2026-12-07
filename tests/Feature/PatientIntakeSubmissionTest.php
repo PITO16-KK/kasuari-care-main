@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Models\ParentContact;
 use App\Models\Patient;
 use App\Models\PatientIntakeSubmission;
+use App\Models\TherapistProfile;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
@@ -115,6 +117,80 @@ class PatientIntakeSubmissionTest extends TestCase
 
         $financeUser = $this->userWithRole('finance');
         $this->actingAs($financeUser)->get(route('patient-intakes.show', $submission))->assertForbidden();
+        $this->actingAs($financeUser)->get(route('patient-intakes.pdf', $submission))->assertForbidden();
+    }
+
+    public function test_authorized_staff_can_download_intake_medical_record_as_pdf(): void
+    {
+        $submission = PatientIntakeSubmission::factory()->create([
+            'response_id' => 'form-response-pdf-download',
+            'child_data' => ['child_name' => 'Anak Rekam Medis'],
+            'other_answers' => [
+                ['question' => 'Nama Anak', 'answer' => 'Anak Rekam Medis'],
+                ['question' => 'Keluhan Utama', 'answer' => 'Belum lancar berbicara kalimat panjang'],
+            ],
+        ]);
+
+        $frontOffice = $this->userWithRole('front_office');
+        $response = $this->actingAs($frontOffice)->get(route('patient-intakes.pdf', [
+            'submission' => $submission,
+            'download' => 1,
+        ]));
+
+        $response->assertOk();
+        $this->assertStringContainsString('application/pdf', (string) $response->headers->get('content-type'));
+        $this->assertStringContainsString('attachment;', (string) $response->headers->get('content-disposition'));
+        $this->assertStringContainsString('rekam-medis-anak-rekam-medis.pdf', (string) $response->headers->get('content-disposition'));
+    }
+
+    public function test_staff_can_schedule_assessment_directly_from_intake_medical_record_page(): void
+    {
+        $patient = Patient::create([
+            'patient_code' => 'KL-2026-099',
+            'name' => 'Anak Jadwal Intake',
+            'is_active' => true,
+        ]);
+        $submission = PatientIntakeSubmission::factory()->create([
+            'response_id' => 'form-response-schedule-assessment',
+            'child_data' => ['child_name' => 'Anak Jadwal Intake'],
+            'patient_id' => null,
+            'verification_status' => 'pending',
+        ]);
+        $therapistUser = $this->userWithRole('therapist');
+        $therapist = TherapistProfile::create([
+            'user_id' => $therapistUser->id,
+            'specialty' => 'Terapi Wicara',
+        ]);
+        $serviceId = DB::table('service_catalog')->insertGetId([
+            'code' => 'ASSESSMENT-AWAL-TEST',
+            'name' => 'Assessment & Konsultasi',
+            'service_type' => 'assessment',
+            'price' => 300000,
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $frontOffice = $this->userWithRole('front_office');
+        $response = $this->actingAs($frontOffice)->post(route('assessments.store'), [
+            'patient_id' => '',
+            'service_catalog_id' => $serviceId,
+            'therapist_profile_id' => $therapist->id,
+            'scheduled_at' => now()->addDay()->setTime(10, 0)->toIso8601String(),
+            'intake_submission_id' => $submission->id,
+        ]);
+
+        $response->assertRedirect(route('patient-intakes.show', $submission));
+        $this->assertDatabaseHas('assessments', [
+            'patient_id' => $patient->id,
+            'therapist_profile_id' => $therapist->id,
+            'status' => 'awaiting_payment',
+        ]);
+        $this->assertDatabaseHas('patient_intake_submissions', [
+            'id' => $submission->id,
+            'patient_id' => $patient->id,
+            'verification_status' => 'verified',
+        ]);
     }
 
     public function test_front_office_can_link_an_intake_to_a_patient_by_patient_code(): void

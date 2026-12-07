@@ -73,36 +73,41 @@ class DashboardController extends Controller
                 'package_session' => $packageSessions[$appointment->id] ?? null,
             ]);
 
-        if (! $isTherapistDashboard) {
-            $todayAssessments = Assessment::with([
-                'patient:id,patient_code,name',
-                'sale:id',
-                'sale.lines:id,sale_id,description',
-                'therapist.user:id,name',
-            ])
-                ->whereHas('patient')
-                ->whereDate('scheduled_at', $today)
-                ->whereIn('status', ['awaiting_payment', 'paid', 'scheduled'])
-                ->orderBy('scheduled_at')
-                ->get(['id', 'patient_id', 'sale_id', 'therapist_profile_id', 'scheduled_at', 'status'])
-                ->map(fn (Assessment $assessment): array => [
-                    'id' => 'assessment-'.$assessment->id,
-                    'agenda_type' => 'assessment',
-                    'starts_at' => $assessment->scheduled_at->toIso8601String(),
-                    'patient' => [
-                        'name' => $assessment->patient?->name ?? 'Pasien',
-                        'patient_code' => $assessment->patient?->patient_code ?? '—',
-                    ],
-                    'activity_name' => $assessment->sale?->lines->first()?->description ?? 'Assessment',
-                    'therapist_name' => $assessment->therapist?->user?->name,
-                    'room_name' => null,
-                    'status' => $assessment->status,
-                ]);
+        $todayAssessments = Assessment::with([
+            'patient:id,patient_code,name',
+            'sale:id',
+            'sale.lines:id,sale_id,description',
+            'therapist.user:id,name',
+        ])
+            ->whereHas('patient')
+            ->whereDate('scheduled_at', $today)
+            ->whereIn('status', ['awaiting_payment', 'paid', 'scheduled'])
+            ->when(
+                $isTherapistDashboard,
+                fn (EloquentBuilder $query) => $query->whereHas(
+                    'therapist',
+                    fn (EloquentBuilder $therapistQuery) => $therapistQuery->where('user_id', $user->id),
+                ),
+            )
+            ->orderBy('scheduled_at')
+            ->get(['id', 'patient_id', 'sale_id', 'therapist_profile_id', 'scheduled_at', 'status'])
+            ->map(fn (Assessment $assessment): array => [
+                'id' => 'assessment-'.$assessment->id,
+                'agenda_type' => 'assessment',
+                'starts_at' => $assessment->scheduled_at->toIso8601String(),
+                'patient' => [
+                    'name' => $assessment->patient?->name ?? 'Pasien',
+                    'patient_code' => $assessment->patient?->patient_code ?? '—',
+                ],
+                'activity_name' => $assessment->sale?->lines->first()?->description ?? 'Assessment',
+                'therapist_name' => $assessment->therapist?->user?->name,
+                'room_name' => null,
+                'status' => $assessment->status,
+            ]);
 
-            $todaySchedule = $todaySchedule->concat($todayAssessments)
-                ->sortBy(fn (array $entry): int => Carbon::parse($entry['starts_at'])->getTimestamp())
-                ->values();
-        }
+        $todaySchedule = $todaySchedule->concat($todayAssessments)
+            ->sortBy(fn (array $entry): int => Carbon::parse($entry['starts_at'])->getTimestamp())
+            ->values();
 
         $selectedTherapyAppointmentsQuery = Appointment::with([
             'patient:id,patient_code,name',
@@ -145,42 +150,45 @@ class DashboardController extends Controller
                 'attendance_status' => $this->attendanceStatus($appointment),
             ])
             ->values();
-        $otherAgenda = collect();
-
-        if (! $isTherapistDashboard) {
-            $otherAgenda = Assessment::with([
-                'patient:id,patient_code,name',
-                'sale:id',
-                'sale.lines:id,sale_id,description',
-                'therapist.user:id,name',
+        $otherAgenda = Assessment::with([
+            'patient:id,patient_code,name',
+            'sale:id',
+            'sale.lines:id,sale_id,description',
+            'therapist.user:id,name',
+        ])
+            ->whereHas('patient')
+            ->whereDate('scheduled_at', $selectedDate)
+            ->whereIn('status', ['awaiting_payment', 'paid', 'scheduled'])
+            ->when(
+                $isTherapistDashboard,
+                fn (EloquentBuilder $query) => $query->whereHas(
+                    'therapist',
+                    fn (EloquentBuilder $therapistQuery) => $therapistQuery->where('user_id', $user->id),
+                ),
+            )
+            ->when(
+                $canFilterTherapist && ! empty($filters['therapist_id']),
+                fn (EloquentBuilder $query) => $query->where('therapist_profile_id', $filters['therapist_id']),
+            )
+            ->orderBy('scheduled_at')
+            ->get(['id', 'patient_id', 'sale_id', 'therapist_profile_id', 'scheduled_at', 'status', 'attendance_status'])
+            ->map(fn (Assessment $assessment): array => [
+                'id' => $assessment->id,
+                'agenda_type' => 'assessment',
+                'starts_at' => $assessment->scheduled_at->toIso8601String(),
+                'patient' => [
+                    'id' => $assessment->patient?->id,
+                    'name' => $assessment->patient?->name ?? 'Pasien',
+                    'patient_code' => $assessment->patient?->patient_code ?? '—',
+                ],
+                'activity_name' => $assessment->sale?->lines->first()?->description ?? 'Assessment',
+                'package_label' => $this->assessmentPackageLabel($assessment),
+                'therapy_type' => null,
+                'package_session' => null,
+                'therapist_name' => $assessment->therapist?->user?->name,
+                'attendance_status' => $assessment->attendance_status === 'present' ? 'present' : 'waiting',
             ])
-                ->whereHas('patient')
-                ->whereDate('scheduled_at', $selectedDate)
-                ->whereIn('status', ['awaiting_payment', 'paid', 'scheduled'])
-                ->when(
-                    $canFilterTherapist && ! empty($filters['therapist_id']),
-                    fn (EloquentBuilder $query) => $query->where('therapist_profile_id', $filters['therapist_id']),
-                )
-                ->orderBy('scheduled_at')
-                ->get(['id', 'patient_id', 'sale_id', 'therapist_profile_id', 'scheduled_at', 'status', 'attendance_status'])
-                ->map(fn (Assessment $assessment): array => [
-                    'id' => $assessment->id,
-                    'agenda_type' => 'assessment',
-                    'starts_at' => $assessment->scheduled_at->toIso8601String(),
-                    'patient' => [
-                        'id' => $assessment->patient?->id,
-                        'name' => $assessment->patient?->name ?? 'Pasien',
-                        'patient_code' => $assessment->patient?->patient_code ?? '—',
-                    ],
-                    'activity_name' => $assessment->sale?->lines->first()?->description ?? 'Assessment',
-                    'package_label' => $this->assessmentPackageLabel($assessment),
-                    'therapy_type' => null,
-                    'package_session' => null,
-                    'therapist_name' => $assessment->therapist?->user?->name,
-                    'attendance_status' => $assessment->attendance_status === 'present' ? 'present' : 'waiting',
-                ])
-                ->values();
-        }
+            ->values();
         $dailySchedule = $therapySchedule->concat($otherAgenda)
             ->sortBy(fn (array $entry): int => Carbon::parse($entry['starts_at'])->getTimestamp())
             ->values();
@@ -190,9 +198,11 @@ class DashboardController extends Controller
         if ($canHandleIntake || $isTherapistDashboard) {
             $latestAssessmentActivity = DB::table('assessments')
                 ->select('patient_id')
-                ->selectRaw('MAX(completed_at) as latest_evaluation_at')
-                ->where('status', 'completed')
-                ->whereNotNull('completed_at')
+                ->selectRaw('MAX(COALESCE(completed_at, scheduled_at, updated_at)) as latest_evaluation_at')
+                ->where(function ($query): void {
+                    $query->where('status', 'completed')
+                        ->orWhere('attendance_status', 'present');
+                })
                 ->groupBy('patient_id');
 
             $evaluationAlerts = Patient::query()
@@ -310,20 +320,60 @@ class DashboardController extends Controller
                 ->values();
         }
 
+        $therapistTodayAppointmentPatients = $isTherapistDashboard
+            ? Appointment::query()
+                ->whereDate('starts_at', $today)
+                ->where('status', '!=', 'cancelled')
+                ->whereHas('therapist', fn (EloquentBuilder $query) => $query->where('user_id', $user->id))
+                ->pluck('patient_id')
+            : collect();
+        $therapistTodayAssessmentPatients = $isTherapistDashboard
+            ? Assessment::query()
+                ->whereDate('scheduled_at', $today)
+                ->whereIn('status', ['awaiting_payment', 'paid', 'scheduled', 'completed'])
+                ->whereHas('therapist', fn (EloquentBuilder $query) => $query->where('user_id', $user->id))
+                ->pluck('patient_id')
+            : collect();
+        $therapistCompletedAssessmentsToday = $isTherapistDashboard
+            ? Assessment::query()
+                ->where(function (EloquentBuilder $query) use ($today): void {
+                    $query->whereDate('scheduled_at', $today)
+                        ->orWhereDate('completed_at', $today);
+                })
+                ->where(function (EloquentBuilder $query): void {
+                    $query->where('status', 'completed')
+                        ->orWhere('attendance_status', 'present');
+                })
+                ->whereHas('therapist', fn (EloquentBuilder $query) => $query->where('user_id', $user->id))
+                ->count()
+            : 0;
+        $therapistMonthlyCompletedAssessments = $isTherapistDashboard
+            ? Assessment::query()
+                ->where(function (EloquentBuilder $query) use ($monthStart, $monthEnd): void {
+                    $query->whereBetween('scheduled_at', [$monthStart, $monthEnd])
+                        ->orWhereBetween('completed_at', [$monthStart, $monthEnd]);
+                })
+                ->where(function (EloquentBuilder $query): void {
+                    $query->where('status', 'completed')
+                        ->orWhere('attendance_status', 'present');
+                })
+                ->whereHas('therapist', fn (EloquentBuilder $query) => $query->where('user_id', $user->id))
+                ->count()
+            : 0;
+
         $stats = $isTherapistDashboard
             ? [
                 'todayAppointments' => $todaySchedule->count(),
-                'todayPatients' => Appointment::query()
-                    ->whereDate('starts_at', $today)
-                    ->where('status', '!=', 'cancelled')
-                    ->whereHas('therapist', fn (EloquentBuilder $query) => $query->where('user_id', $user->id))
-                    ->distinct('patient_id')
-                    ->count('patient_id'),
+                'todayPatients' => $therapistTodayAppointmentPatients
+                    ->concat($therapistTodayAssessmentPatients)
+                    ->filter()
+                    ->unique()
+                    ->count(),
                 'completedSessions' => Appointment::query()
                     ->whereDate('starts_at', $today)
                     ->where('status', 'completed')
                     ->whereHas('therapist', fn (EloquentBuilder $query) => $query->where('user_id', $user->id))
-                    ->count(),
+                    ->count() + $therapistCompletedAssessmentsToday,
                 'monthlyReports' => DB::table('session_reports')
                     ->join('appointments', 'appointments.id', '=', 'session_reports.appointment_id')
                     ->join('therapist_profiles', 'therapist_profiles.id', '=', 'appointments.therapist_profile_id')
@@ -331,17 +381,41 @@ class DashboardController extends Controller
                     ->where('session_reports.therapist_user_id', $user->id)
                     ->where('session_reports.status', 'submitted')
                     ->whereBetween('session_reports.submitted_at', [$monthStart, $monthEnd])
-                    ->count(),
+                    ->count() + $therapistMonthlyCompletedAssessments,
             ]
             : [
                 'activePatients' => Patient::where('is_active', true)->count(),
                 'todayAppointments' => $todaySchedule->count(),
-                'completedSessions' => Appointment::whereDate('starts_at', $today)->where('status', 'completed')->count(),
+                'completedSessions' => Appointment::whereDate('starts_at', $today)->where('status', 'completed')->count()
+                    + Assessment::query()
+                        ->where(function (EloquentBuilder $query) use ($today): void {
+                            $query->whereDate('scheduled_at', $today)
+                                ->orWhereDate('completed_at', $today);
+                        })
+                        ->where(function (EloquentBuilder $query): void {
+                            $query->where('status', 'completed')
+                                ->orWhere('attendance_status', 'present');
+                        })
+                        ->count(),
                 'monthlyCompletedSessions' => Appointment::query()
                     ->where('status', 'completed')
                     ->whereBetween('starts_at', [$monthStart, $monthEnd])
+                    ->count()
+                    + Assessment::query()
+                        ->where(function (EloquentBuilder $query) use ($monthStart, $monthEnd): void {
+                            $query->whereBetween('scheduled_at', [$monthStart, $monthEnd])
+                                ->orWhereBetween('completed_at', [$monthStart, $monthEnd]);
+                        })
+                        ->where(function (EloquentBuilder $query): void {
+                            $query->where('status', 'completed')
+                                ->orWhere('attendance_status', 'present');
+                        })
+                        ->count(),
+                'therapistsOnDuty' => Appointment::whereDate('starts_at', $today)->whereNotNull('therapist_profile_id')->pluck('therapist_profile_id')
+                    ->concat(Assessment::whereDate('scheduled_at', $today)->whereNotNull('therapist_profile_id')->whereIn('status', ['awaiting_payment', 'paid', 'scheduled', 'completed'])->pluck('therapist_profile_id'))
+                    ->filter()
+                    ->unique()
                     ->count(),
-                'therapistsOnDuty' => Appointment::whereDate('starts_at', $today)->whereNotNull('therapist_profile_id')->distinct()->count('therapist_profile_id'),
             ];
 
         if ($canSeeFinance) {

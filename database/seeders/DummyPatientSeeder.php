@@ -670,7 +670,7 @@ class DummyPatientSeeder extends Seeder
                 'patient_id' => $patient->id,
                 'sale_id' => $assessmentSale->id,
                 'therapist_profile_id' => $therapist->id,
-                'status' => 'scheduled',
+                'status' => 'awaiting_payment',
                 'scheduled_at' => $scheduledDate,
                 'completed_at' => null,
                 'chief_complaint' => $complaint,

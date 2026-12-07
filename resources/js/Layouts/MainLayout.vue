@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { Link, useForm, usePage } from '@inertiajs/vue3';
 import {
-    Activity, BookOpen, CalendarDays, ChevronDown, ClipboardList, CreditCard, FilePlus2,
+    Activity, CalendarDays, ChevronDown, ClipboardList, CreditCard, FilePlus2,
     LayoutDashboard, LogOut, Menu, PackageCheck, Receipt, UserRoundPlus, UsersRound, X,
 } from '@lucide/vue';
 
@@ -28,6 +28,7 @@ const pageTitle = computed(() => ({
     'Sessions/Index': 'Laporan sesi',
     'Sales/Create': 'Kasir dan pembayaran',
     'Payments/History': 'Riwayat pembayaran',
+    'Finance/Records': roles.value.includes('owner') ? 'Pengeluaran & gaji' : 'Pengeluaran',
 }[page.component] ?? 'Kasuari Care'));
 const navGroups = computed(() => {
     const groups = [
@@ -43,14 +44,12 @@ const navGroups = computed(() => {
                 { label: 'Data pasien', href: '/patients', icon: UsersRound },
                 { label: 'Terapis', href: '/therapists', icon: UserRoundPlus },
                 { label: 'Paket terapi', href: '/packages', icon: PackageCheck },
-                { label: 'Produk & buku', href: '/products', icon: BookOpen },
-                { label: 'Assessment', href: '/assessments', icon: FilePlus2 },
             ],
         });
     } else if (roles.value.includes('therapist')) {
         groups.push({
-            label: 'Rekam medis',
-            items: [{ label: 'Form intake', href: '/patient-intakes', icon: FilePlus2 }],
+            label: 'Pasien & layanan',
+            items: [{ label: 'Data pasien', href: '/patients', icon: UsersRound }],
         });
     }
 
@@ -72,7 +71,11 @@ const navGroups = computed(() => {
                 { label: 'Tagihan', href: '/bills', icon: ClipboardList },
                 { label: 'Kasir & POS', href: '/sales/create', icon: CreditCard },
                 { label: 'Riwayat pembayaran', href: '/payment-history', icon: CreditCard },
-                { label: 'Pengeluaran & gaji', href: '/finance/records', icon: Receipt },
+                {
+                    label: roles.value.includes('owner') ? 'Pengeluaran & gaji' : 'Pengeluaran',
+                    href: '/finance/records',
+                    icon: Receipt,
+                },
             ],
         });
     }
@@ -81,7 +84,9 @@ const navGroups = computed(() => {
 });
 const expandedNavGroup = ref(null);
 const logout = useForm({});
-const isActive = (href) => page.url === href || (href !== '/dashboard' && page.url.startsWith(href));
+const isActive = (href) => page.url === href
+    || (href === '/packages' && page.url.startsWith('/products'))
+    || (href !== '/dashboard' && page.url.startsWith(href));
 
 watch(() => page.url, () => {
     const activeGroup = navGroups.value.find((group) => group.items.some((item) => isActive(item.href)));

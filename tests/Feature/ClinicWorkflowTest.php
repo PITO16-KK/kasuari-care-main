@@ -11,6 +11,7 @@ use App\Models\Patient;
 use App\Models\PatientPackage;
 use App\Models\Room;
 use App\Models\Sale;
+use App\Models\SessionReport;
 use App\Models\TherapistProfile;
 use App\Models\TherapyType;
 use App\Models\User;
@@ -578,6 +579,50 @@ class ClinicWorkflowTest extends TestCase
             ->patch("/assessments/{$assessment->id}/attendance", ['attendance_status' => null])
             ->assertRedirect();
         $this->assertDatabaseHas('assessments', ['id' => $assessment->id, 'attendance_status' => null]);
+    }
+
+    public function test_patient_with_present_assessment_attendance_can_immediately_be_scheduled_for_therapy(): void
+    {
+        $this->travelTo('2026-10-25 11:00:00');
+        $owner = $this->userWithRole('owner');
+        $patient = $this->patient();
+        $therapy = TherapyType::create(['code' => 'TW', 'name' => 'Terapi Wicara', 'default_duration_minutes' => 60]);
+        $this->sessionTariff($therapy);
+        $therapist = TherapistProfile::create(['user_id' => User::factory()->create()->id]);
+        $this->assignTherapist($patient, $therapy, $therapist);
+        $room = Room::create(['code' => 'R1', 'name' => 'Ruang 1']);
+
+        $assessment = Assessment::create([
+            'patient_id' => $patient->id,
+            'scheduled_at' => now()->subHour(),
+            'status' => 'paid',
+        ]);
+
+        $this->actingAs($owner)
+            ->patch("/assessments/{$assessment->id}/attendance", ['attendance_status' => 'present'])
+            ->assertRedirect();
+
+        $this->get('/scheduling')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Scheduling/Index')
+                ->where('assessments.0.id', $assessment->id)
+                ->where('assessments.0.patient_id', $patient->id));
+
+        $this->post('/scheduling', [
+            'patient_id' => $patient->id,
+            'assessment_id' => $assessment->id,
+            'therapy_type_id' => $therapy->id,
+            'therapist_profile_id' => $therapist->id,
+            'room_id' => $room->id,
+            'starts_at' => now()->addDays(2)->toDateTimeString(),
+        ])->assertRedirect('/scheduling');
+
+        $this->assertDatabaseHas('appointments', [
+            'patient_id' => $patient->id,
+            'assessment_id' => $assessment->id,
+            'therapy_type_id' => $therapy->id,
+        ]);
     }
 
     public function test_scheduling_agenda_includes_the_patients_primary_whatsapp_number(): void
@@ -1400,40 +1445,84 @@ class ClinicWorkflowTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Sessions/Index')
-                ->has('appointments', 1)
-                ->where('appointments.0.id', $assignedAppointment->id)
-                ->where('appointments.0.patient.name', $assignedPatient->name));
+                ->where('canEditReport', true)
+                ->has('appointments.data', 1)
+                ->where('appointments.data.0.id', $assignedAppointment->id)
+                ->where('appointments.data.0.patient.name', $assignedPatient->name));
     }
 
     public function test_owner_can_see_sessions_assigned_to_all_therapists(): void
     {
         $owner = $this->userWithRole('owner');
-        $firstTherapist = User::factory()->create();
-        $secondTherapist = User::factory()->create();
+        $firstTherapist = User::factory()->create(['name' => 'Terapis Zebra']);
+        $secondTherapist = User::factory()->create(['name' => 'Terapis Alfa']);
         $firstProfile = TherapistProfile::create(['user_id' => $firstTherapist->id]);
         $secondProfile = TherapistProfile::create(['user_id' => $secondTherapist->id]);
         $therapy = TherapyType::create(['code' => 'OT', 'name' => 'Terapi Okupasi', 'default_duration_minutes' => 60]);
-
-        foreach ([[$firstProfile, $this->patient()], [$secondProfile, Patient::create([
+        $firstPatient = $this->patient();
+        $secondPatient = Patient::create([
             'patient_code' => 'KL-2026-002',
             'name' => 'Pasien Lain',
             'is_active' => true,
-        ])]] as [$profile, $patient]) {
-            Appointment::create([
+        ]);
+        $unreportedPatient = Patient::create([
+            'patient_code' => 'KL-2026-003',
+            'name' => 'Pasien Belum Lapor',
+            'is_active' => true,
+        ]);
+
+        foreach ([[$firstProfile, $firstTherapist, $firstPatient], [$secondProfile, $secondTherapist, $secondPatient]] as [$profile, $therapistUser, $patient]) {
+            $appointment = Appointment::create([
                 'patient_id' => $patient->id,
                 'therapy_type_id' => $therapy->id,
                 'therapist_profile_id' => $profile->id,
                 'starts_at' => now()->subHour(),
                 'ends_at' => now()->addHour(),
-                'status' => 'in_progress',
+                'status' => 'completed',
+            ]);
+            SessionReport::create([
+                'appointment_id' => $appointment->id,
+                'therapist_user_id' => $therapistUser->id,
+                'status' => 'submitted',
+                'activities' => 'Latihan sensorik dan motorik.',
+                'submitted_at' => now(),
             ]);
         }
 
-        $this->actingAs($owner)->get('/sessions')
+        // Sesi yang belum diinput laporannya oleh terapis tidak muncul di halaman laporan sesi owner
+        $unreportedAppointment = Appointment::create([
+            'patient_id' => $unreportedPatient->id,
+            'therapy_type_id' => $therapy->id,
+            'therapist_profile_id' => $firstProfile->id,
+            'starts_at' => now()->subMinutes(30),
+            'ends_at' => now()->addMinutes(30),
+            'status' => 'in_progress',
+        ]);
+
+        $this->actingAs($owner)->get('/sessions?sort=therapist')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Sessions/Index')
-                ->has('appointments', 2));
+                ->where('canEditReport', false)
+                ->has('appointments.data', 2)
+                ->where('appointments.data.0.patient.name', 'Pasien Lain')
+                ->where('appointments.data.1.patient.name', 'Pasien Uji'));
+
+        $this->actingAs($owner)->get('/sessions?therapist_id='.$firstProfile->id)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Sessions/Index')
+                ->has('appointments.data', 1)
+                ->where('appointments.data.0.patient.name', 'Pasien Uji'));
+
+        // Owner tidak dapat menginput atau mengedit laporan sesi
+        $this->actingAs($owner)
+            ->post("/sessions/{$unreportedAppointment->id}/report", ['activities' => 'Input oleh owner'])
+            ->assertForbidden();
+        $reportedAppointment = Appointment::where('patient_id', $firstPatient->id)->firstOrFail();
+        $this->actingAs($owner)
+            ->put("/sessions/{$reportedAppointment->id}/report", ['activities' => 'Edit oleh owner'])
+            ->assertForbidden();
     }
 
     public function test_therapist_cannot_submit_a_report_for_another_therapists_session(): void
@@ -1557,6 +1646,199 @@ class ClinicWorkflowTest extends TestCase
             'appointment_id' => $appointment->id,
             'quantity_delta' => -1,
         ]);
+    }
+
+    public function test_therapist_only_sees_assigned_patients_and_cannot_access_other_therapists_patients(): void
+    {
+        $therapistA = $this->userWithRole('therapist');
+        $therapistB = $this->userWithRole('therapist');
+        $profileA = TherapistProfile::create(['user_id' => $therapistA->id, 'specialty' => 'Terapi Okupasi']);
+        $profileB = TherapistProfile::create(['user_id' => $therapistB->id, 'specialty' => 'Terapi Wicara']);
+        $therapyOt = TherapyType::create(['code' => 'OT', 'name' => 'Terapi Okupasi', 'default_duration_minutes' => 60]);
+        $therapyTw = TherapyType::create(['code' => 'TW', 'name' => 'Terapi Wicara', 'default_duration_minutes' => 60]);
+
+        $patientForA = Patient::create([
+            'patient_code' => 'KL-2026-101',
+            'name' => 'Pasien Terapis A',
+            'is_active' => true,
+        ]);
+        $patientForB = Patient::create([
+            'patient_code' => 'KL-2026-102',
+            'name' => 'Pasien Terapis B',
+            'is_active' => true,
+        ]);
+        $unassignedPatient = Patient::create([
+            'patient_code' => 'KL-2026-103',
+            'name' => 'Pasien Belum Ada Terapis',
+            'is_active' => true,
+        ]);
+
+        $this->assignTherapist($patientForA, $therapyOt, $profileA);
+        $this->assignTherapist($patientForB, $therapyTw, $profileB);
+
+        $this->actingAs($therapistA)->get('/patients')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Patients/Index')
+                ->where('canManage', false)
+                ->has('patients.data', 1)
+                ->where('patients.data.0.id', $patientForA->id)
+                ->where('patients.data.0.name', 'Pasien Terapis A'));
+
+        $this->actingAs($therapistB)->get('/patients')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Patients/Index')
+                ->where('canManage', false)
+                ->has('patients.data', 1)
+                ->where('patients.data.0.id', $patientForB->id)
+                ->where('patients.data.0.name', 'Pasien Terapis B'));
+
+        $this->actingAs($therapistA)->get("/patients/{$patientForA->id}/details")->assertOk();
+        $this->actingAs($therapistA)->get("/patients/{$patientForB->id}/details")->assertForbidden();
+        $this->actingAs($therapistA)->get("/patients/{$unassignedPatient->id}/details")->assertForbidden();
+
+        $this->actingAs($therapistA)->post('/patients', ['name' => 'Pasien Ilegal'])->assertForbidden();
+        $this->actingAs($therapistA)->put("/patients/{$patientForA->id}", ['name' => 'Ubah Ilegal'])->assertForbidden();
+        $this->actingAs($therapistA)->delete("/patients/{$patientForA->id}")->assertForbidden();
+    }
+
+    public function test_assessments_assigned_to_therapist_appear_in_session_reports_and_patient_list(): void
+    {
+        $owner = $this->userWithRole('owner');
+        $therapistA = $this->userWithRole('therapist');
+        $therapistB = $this->userWithRole('therapist');
+        $profileA = TherapistProfile::create(['user_id' => $therapistA->id, 'specialty' => 'Terapi Okupasi']);
+        $profileB = TherapistProfile::create(['user_id' => $therapistB->id, 'specialty' => 'Terapi Wicara']);
+
+        $assessedPatient = Patient::create([
+            'patient_code' => 'KL-2026-201',
+            'name' => 'Pasien Assessment Terapis A',
+            'is_active' => true,
+        ]);
+
+        $assessment = Assessment::create([
+            'patient_id' => $assessedPatient->id,
+            'therapist_profile_id' => $profileA->id,
+            'scheduled_at' => now()->subHour(),
+            'status' => 'paid',
+            'attendance_status' => 'present',
+        ]);
+
+        // Muncul di halaman Laporan Sesi Terapis A dan masuk hitungan sesi
+        $this->actingAs($therapistA)->get('/sessions')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Sessions/Index')
+                ->where('appointments.total', 1)
+                ->has('appointments.data', 1)
+                ->where('appointments.data.0.assessment_id', $assessment->id)
+                ->where('appointments.data.0.patient.name', 'Pasien Assessment Terapis A'));
+
+        // Tidak muncul di Laporan Sesi Terapis B
+        $this->actingAs($therapistB)->get('/sessions')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Sessions/Index')
+                ->where('appointments.total', 0)
+                ->has('appointments.data', 0));
+
+        // Muncul juga di Data Pasien Terapis A meskipun belum ada di tabel patient_therapists
+        $this->actingAs($therapistA)->get('/patients')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Patients/Index')
+                ->has('patients.data', 1)
+                ->where('patients.data.0.id', $assessedPatient->id));
+
+        $this->actingAs($therapistA)->get("/patients/{$assessedPatient->id}/details")
+            ->assertOk()
+            ->assertJsonPath('sessions.total', 1);
+
+        // Terapis A dapat menyimpan catatan laporan sesi assessment
+        $this->actingAs($therapistA)->post("/sessions/assessments/{$assessment->id}/report", [
+            'activities' => 'Observasi motorik halus dan komunikasi dua arah.',
+            'parent_notes' => 'Perlu stimulasi rutin di rumah.',
+            'homework' => 'Latihan kontak mata 10 menit sehari.',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('assessments', [
+            'id' => $assessment->id,
+            'status' => 'completed',
+            'summary' => 'Observasi motorik halus dan komunikasi dua arah.',
+        ]);
+
+        // Muncul di Laporan Sesi Owner saat difilter ke Terapis A
+        $this->actingAs($owner)->get('/sessions?therapist_id='.$profileA->id)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Sessions/Index')
+                ->where('appointments.total', 1)
+                ->where('appointments.data.0.patient.name', 'Pasien Assessment Terapis A')
+                ->where('appointments.data.0.report.activities', 'Observasi motorik halus dan komunikasi dua arah.'));
+    }
+
+    public function test_scheduled_assessment_without_attendance_appears_in_session_reports_and_patient_details(): void
+    {
+        $owner = $this->userWithRole('owner');
+        $therapistA = $this->userWithRole('therapist');
+        $therapistB = $this->userWithRole('therapist');
+        $profileA = TherapistProfile::create(['user_id' => $therapistA->id, 'specialty' => 'Terapi Okupasi']);
+        $profileB = TherapistProfile::create(['user_id' => $therapistB->id, 'specialty' => 'Terapi Wicara']);
+
+        $patient = Patient::create([
+            'patient_code' => 'KL-2026-301',
+            'name' => 'Pasien Jadwal Assessment',
+            'is_active' => true,
+        ]);
+
+        $assessment = Assessment::create([
+            'patient_id' => $patient->id,
+            'therapist_profile_id' => $profileA->id,
+            'scheduled_at' => now()->addDays(2),
+            'status' => 'scheduled',
+            'attendance_status' => null,
+        ]);
+
+        // Muncul di halaman Laporan Sesi Terapis A
+        $this->actingAs($therapistA)->get('/sessions')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Sessions/Index')
+                ->where('appointments.total', 1)
+                ->where('appointments.data.0.assessment_id', $assessment->id)
+                ->where('appointments.data.0.patient.name', 'Pasien Jadwal Assessment'));
+
+        // Tidak muncul di Laporan Sesi Terapis B
+        $this->actingAs($therapistB)->get('/sessions')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Sessions/Index')
+                ->where('appointments.total', 0));
+
+        // Muncul di Data Pasien Terapis A
+        $this->actingAs($therapistA)->get('/patients')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Patients/Index')
+                ->where('patients.total', 1)
+                ->where('patients.data.0.id', $patient->id));
+
+        // Muncul di Riwayat Sesi Detail Pasien
+        $this->actingAs($therapistA)->get("/patients/{$patient->id}/details")
+            ->assertOk()
+            ->assertJsonPath('sessions.total', 1)
+            ->assertJsonPath('sessions.data.0.id', 'assessment-'.$assessment->id)
+            ->assertJsonPath('sessions.data.0.therapist_name', $therapistA->name);
+
+        // Muncul di Laporan Sesi Owner saat filter Terapis A dan masuk hitungan reports_count
+        $this->actingAs($owner)->get('/sessions?therapist_id='.$profileA->id)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Sessions/Index')
+                ->where('appointments.total', 1)
+                ->where('appointments.data.0.patient.name', 'Pasien Jadwal Assessment')
+                ->where('therapists', fn ($thList) => collect($thList)->firstWhere('id', $profileA->id)['reports_count'] === 1));
     }
 
     private function userWithRole(string $role): User

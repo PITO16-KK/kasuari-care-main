@@ -32,6 +32,7 @@ class SaleController extends Controller
             'type' => ['nullable', 'in:all,assessment,therapy'],
         ]);
         $type = $validated['type'] ?? 'all';
+        $this->reconcileSettledPendingAssessmentSales();
         $baseQuery = Sale::query()
             ->whereHas('patient')
             ->where('status', 'pending')
@@ -174,7 +175,7 @@ class SaleController extends Controller
                             ->lockForUpdate()
                             ->first();
 
-                        if ($assessment === null || $assessment->status !== 'awaiting_payment' || $assessment->sale_id === null) {
+                        if ($assessment === null || ! in_array($assessment->status, ['awaiting_payment', 'scheduled'], true) || $assessment->sale_id === null) {
                             throw ValidationException::withMessages([
                                 "items.{$index}.item_id" => 'Assessment ini tidak lagi menunggu pembayaran.',
                             ]);
@@ -211,9 +212,57 @@ class SaleController extends Controller
                     } else {
                         $catalog = match ($item['line_type']) {
                             'package' => DB::table('package_catalog')->where('is_active', true)->where('id', $item['item_id'])->first(),
-                            'session' => DB::table('service_catalog')->where('is_active', true)->where('service_type', 'session')->where('id', $item['item_id'])->first(),
+                            'session' => DB::table('service_catalog')->where('is_active', true)->whereIn('service_type', ['session', 'assessment'])->where('id', $item['item_id'])->first(),
                             'product' => DB::table('products')->where('is_active', true)->where('id', $item['item_id'])->lockForUpdate()->first(),
                         };
+
+                        if ($catalog
+                            && $item['line_type'] === 'session'
+                            && ($catalog->service_type ?? null) === 'assessment'
+                            && $assessmentForCheckout === null) {
+                            $pendingSale = Sale::query()
+                                ->where('patient_id', $patient->id)
+                                ->where('status', 'pending')
+                                ->orderByDesc('id')
+                                ->lockForUpdate()
+                                ->get()
+                                ->first(function (Sale $candidateSale) use ($catalog): bool {
+                                    if ($candidateSale->payment()->exists()) {
+                                        return false;
+                                    }
+
+                                    $candidateLines = $candidateSale->lines()->lockForUpdate()->get();
+                                    $candidateLine = $candidateLines->firstWhere('line_type', 'assessment');
+
+                                    if ($candidateLine === null || $candidateLines->count() !== 1) {
+                                        return false;
+                                    }
+
+                                    return $candidateLine->service_catalog_id === null
+                                        || (int) $candidateLine->service_catalog_id === (int) $catalog->id;
+                                });
+
+                            if ($pendingSale !== null) {
+                                $pendingAssessment = Assessment::query()
+                                    ->where('sale_id', $pendingSale->id)
+                                    ->lockForUpdate()
+                                    ->first();
+
+                                $item['line_type'] = 'assessment';
+                                $assessment = $pendingAssessment;
+                                $assessmentSale = $pendingSale;
+                                $assessmentForCheckout = $pendingAssessment;
+                                $assessmentSaleForCheckout = $pendingSale;
+
+                                if ($item['quantity'] > 1) {
+                                    $pendingSale->lines()->where('line_type', 'assessment')->update([
+                                        'quantity' => $item['quantity'],
+                                        'unit_price' => (int) $catalog->price,
+                                        'line_total' => (int) $catalog->price * $item['quantity'],
+                                    ]);
+                                }
+                            }
+                        }
                     }
 
                     if (! $catalog) {
@@ -420,6 +469,10 @@ class SaleController extends Controller
         $disk = Storage::disk('local');
         abort_unless($payment->proof_path !== null && $disk->exists($payment->proof_path), 404);
 
+        while (ob_get_level() > 0 && ob_get_length() > 0) {
+            ob_clean();
+        }
+
         $response = response()->file($disk->path($payment->proof_path), [
             'Content-Type' => $this->proofMimeType($disk, $payment->proof_path),
             'Content-Disposition' => 'inline',
@@ -473,7 +526,7 @@ class SaleController extends Controller
                 $appointment = null;
 
                 if ($assessment !== null) {
-                    if ($assessment->status !== 'awaiting_payment') {
+                    if (! in_array($assessment->status, ['awaiting_payment', 'scheduled'], true)) {
                         throw ValidationException::withMessages(['payment_method' => 'Invoice assessment ini tidak lagi menunggu pembayaran.']);
                     }
                 } else {
@@ -556,5 +609,56 @@ class SaleController extends Controller
         }
 
         return true;
+    }
+
+    private function reconcileSettledPendingAssessmentSales(): void
+    {
+        $assessmentServiceIds = DB::table('service_catalog')
+            ->where('service_type', 'assessment')
+            ->pluck('id');
+
+        if ($assessmentServiceIds->isEmpty()) {
+            return;
+        }
+
+        $pendingAssessmentSales = Sale::query()
+            ->where('status', 'pending')
+            ->whereHas('lines', fn (Builder $query) => $query->where('line_type', 'assessment'))
+            ->with(['lines', 'assessment'])
+            ->get();
+
+        foreach ($pendingAssessmentSales as $pendingSale) {
+            $paidSale = Sale::query()
+                ->where('patient_id', $pendingSale->patient_id)
+                ->where('status', 'paid')
+                ->where('id', '>', $pendingSale->id)
+                ->whereHas('lines', function (Builder $query) use ($assessmentServiceIds): void {
+                    $query->whereIn('service_catalog_id', $assessmentServiceIds)
+                        ->orWhere('line_type', 'assessment');
+                })
+                ->latest('id')
+                ->first();
+
+            if ($paidSale === null) {
+                continue;
+            }
+
+            DB::transaction(function () use ($pendingSale, $paidSale): void {
+                $assessment = $pendingSale->assessment;
+                if ($assessment !== null) {
+                    $paidHasAssessment = Assessment::query()
+                        ->where('sale_id', $paidSale->id)
+                        ->whereKeyNot($assessment->id)
+                        ->exists();
+
+                    $assessment->update([
+                        'sale_id' => $paidHasAssessment ? $assessment->sale_id : $paidSale->id,
+                        'status' => $assessment->status === 'completed' ? 'completed' : 'paid',
+                    ]);
+                }
+
+                $pendingSale->update(['status' => 'cancelled']);
+            });
+        }
     }
 }

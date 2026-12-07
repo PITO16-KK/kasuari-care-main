@@ -1,7 +1,8 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { ClipboardList, Clock3, FileText } from '@lucide/vue';
+import { ClipboardList, Clock3, Download, FileText } from '@lucide/vue';
 import MainLayout from '../../Layouts/MainLayout.vue';
+import { paginationLabel } from '../../utils/pagination';
 
 const props = defineProps({ submissions: Object, filters: Object, counts: Object });
 
@@ -107,9 +108,14 @@ function submittedAt(value) {
                             <p class="mt-2 flex items-center gap-1.5 text-xs text-slate-500"><Clock3 :size="14" /> {{ submittedAt(submission.submitted_at) }}</p>
                             <p v-if="submission.patient" class="mt-2 text-xs font-semibold text-clinic-700">{{ submission.patient.patient_code }} · {{ submission.patient.name }}</p>
                         </div>
-                        <Link :href="`/patient-intakes/${submission.id}`" class="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-clinic-700 px-4 text-xs font-semibold text-white hover:bg-clinic-900">
-                            <FileText :size="15" /> Lihat jawaban
-                        </Link>
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            <a :href="`/patient-intakes/${submission.id}/pdf?download=1`" class="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-clinic-800 hover:bg-clinic-50">
+                                <Download :size="15" /> Unduh PDF
+                            </a>
+                            <Link :href="`/patient-intakes/${submission.id}`" class="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-clinic-700 px-4 text-xs font-semibold text-white hover:bg-clinic-900">
+                                <FileText :size="15" /> Lihat jawaban
+                            </Link>
+                        </div>
                     </article>
                 </div>
 
@@ -122,7 +128,7 @@ function submittedAt(value) {
                 </div>
 
                 <div v-if="submissions.links?.length > 3" class="flex flex-wrap gap-2 border-t border-slate-100 px-5 py-4">
-                    <Link v-for="link in submissions.links" :key="link.label" :href="link.url ?? '# '" class="rounded border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600'" v-html="link.label" />
+                    <Link v-for="link in submissions.links" :key="link.label" :href="link.url ?? '# '" class="rounded border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600'">{{ paginationLabel(link.label) }}</Link>
                 </div>
             </section>
         </div>

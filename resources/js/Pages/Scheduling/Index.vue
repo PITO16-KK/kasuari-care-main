@@ -28,6 +28,24 @@ const agendaEntries = computed(() => [
     ...props.appointments.map((appointment) => ({ ...appointment, agendaType: 'therapy' })),
     ...props.scheduledAssessments.map((assessment) => ({ ...assessment, agendaType: 'assessment', starts_at: assessment.scheduled_at })),
 ].sort((firstEntry, secondEntry) => new Date(firstEntry.starts_at) - new Date(secondEntry.starts_at)));
+const patientAgendas = computed(() => {
+    const map = new Map();
+
+    for (const entry of agendaEntries.value) {
+        const patientId = entry.patient?.id ?? `entry-${entry.id}`;
+
+        if (!map.has(patientId)) {
+            map.set(patientId, {
+                patient: entry.patient,
+                entries: [],
+            });
+        }
+
+        map.get(patientId).entries.push(entry);
+    }
+
+    return Array.from(map.values());
+});
 const editingAppointmentId = ref(null);
 const editingAssessmentId = ref(null);
 const scheduleDate = ref('');
@@ -701,11 +719,12 @@ function normalizeWhatsAppNumber(value) {
 
     return { number: digits, error: null };
 }
-function sendWhatsAppReminder(appointment) {
-    const { number, error } = normalizeWhatsAppNumber(appointment.patient?.primary_whatsapp);
+
+function sendWhatsAppReminder(entry) {
+    const { number, error } = normalizeWhatsAppNumber(entry.patient?.primary_whatsapp);
 
     if (error) {
-        whatsappNotice.value = `${error} Pasien: ${appointment.patient?.name || 'Tidak diketahui'}.`;
+        whatsappNotice.value = `${error} Pasien: ${entry.patient?.name || 'Tidak diketahui'}.`;
 
         return;
     }
@@ -718,9 +737,20 @@ function sendWhatsAppReminder(appointment) {
         day: 'numeric',
         month: 'long',
         year: 'numeric',
-    }).format(new Date(appointment.starts_at));
-    const therapistName = appointment.therapist?.user?.name || 'belum ditentukan';
-    const message = `Halo, kami dari Kasuari Care ingin mengingatkan jadwal terapi ${appointment.patient?.name || 'Pasien'} pada ${date}, pukul ${appointmentTimeOfDay(appointment.starts_at)} WIB. Jenis terapi: ${appointment.therapy_type?.name || 'Terapi'}. Terapis: ${therapistName}.`;
+    }).format(new Date(entry.starts_at));
+    const therapistName = entry.therapist?.user?.name || 'Terapis Kasuari Care';
+    const patientName = entry.patient?.name || 'Pasien';
+    const time = `${appointmentTimeOfDay(entry.starts_at)} WIB`;
+
+    let message = '';
+
+    if (entry.agendaType === 'assessment') {
+        message = `Halo Ayah/Bunda dari ananda *${patientName}*,\n\nKami dari *Kasuari Care* ingin mengingatkan jadwal assessment yang akan dilaksanakan pada:\n\n*Hari/Tanggal:* ${date}\n*Waktu:* ${time}\n*Layanan:* Assessment Pasien\n*Terapis:* ${therapistName}\n\nMohon hadir 10-15 menit lebih awal. Jika ada kendala, mohon segera menginformasikan ke admin kami. Terima kasih.`;
+    } else {
+        const therapyName = entry.therapy_type?.name || 'Terapi';
+        const roomName = entry.room?.name ? `\n*Ruangan:* ${entry.room.name}` : '';
+        message = `Halo Ayah/Bunda dari ananda *${patientName}*,\n\nKami dari *Kasuari Care* ingin mengingatkan jadwal sesi terapi yang akan dilaksanakan pada:\n\n*Hari/Tanggal:* ${date}\n*Waktu:* ${time}\n*Layanan:* ${therapyName}\n*Terapis:* ${therapistName}${roomName}\n\nMohon hadir tepat waktu. Terima kasih.`;
+    }
 
     window.open(`https://wa.me/${number}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
 }
@@ -942,7 +972,7 @@ function sendWhatsAppReminder(appointment) {
                             </span>
                             <div>
                                 <h2 class="text-sm font-bold text-clinic-900">Agenda mendatang</h2>
-                                <p class="mt-1 text-[11px] text-slate-600">{{ agendaView === 'calendar' ? `${calendarWeekEntries.length} agenda minggu ini` : `${agendaEntries.length} agenda berikutnya` }}</p>
+                                <p class="mt-1 text-[11px] text-slate-600">{{ agendaView === 'calendar' ? `${calendarWeekEntries.length} agenda minggu ini` : `${patientAgendas.length} pasien terdaftar` }}</p>
                             </div>
                         </div>
                         <div role="group" aria-label="Tampilan agenda" class="grid min-h-11 grid-cols-2 rounded-xl border border-coral-100 bg-white/80 p-1 sm:w-fit">
@@ -955,11 +985,14 @@ function sendWhatsAppReminder(appointment) {
                         </div>
                     </div>
 
-                    <div v-if="cancelForm.errors.cancel" role="alert" class="mx-5 mt-4 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                    <div v-if="cancelForm.errors.cancel" role="alert" class="mx-4 mt-4 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 sm:mx-5">
                         {{ cancelForm.errors.cancel }}
                     </div>
-                    <div v-if="whatsappNotice" role="alert" class="mx-5 mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
-                        {{ whatsappNotice }}
+                    <div v-if="whatsappNotice" role="alert" class="mx-4 mt-4 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900 sm:mx-5">
+                        <span>{{ whatsappNotice }}</span>
+                        <button type="button" class="shrink-0 font-medium text-amber-700 hover:text-amber-900 hover:underline" @click="whatsappNotice = ''">
+                            Tutup
+                        </button>
                     </div>
 
                     <div v-if="agendaView === 'calendar'" class="border-b border-coral-100 bg-coral-50/20">
@@ -996,7 +1029,6 @@ function sendWhatsAppReminder(appointment) {
                                                 <span class="mt-1 block truncate text-[10px] font-semibold leading-tight text-slate-800">{{ entry.patient?.name || 'Pasien' }}</span>
                                                 <span class="mt-1 block truncate text-[9px] leading-tight text-slate-500">{{ entry.therapy_type?.name || 'Terapi' }}</span>
                                                 <span v-if="entry.payment_warning" class="mt-1 block truncate text-[9px] font-bold text-amber-700">Belum dibayar</span>
-                                                <span v-if="entry.assessment_id" class="mt-1 block truncate text-[9px] font-semibold text-clinic-700">Assessment tertaut</span>
                                             </button>
                                             <article v-else class="min-h-16 rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-2">
                                                 <span class="block text-[10px] font-bold text-slate-500">{{ appointmentTimeOfDay(entry.starts_at) }}</span>
@@ -1020,23 +1052,36 @@ function sendWhatsAppReminder(appointment) {
                                         </div>
                                         <span class="shrink-0 rounded-full bg-white px-2.5 py-1 text-[10px] font-semibold text-clinic-700 ring-1 ring-clinic-100">{{ day.entries.length }} agenda</span>
                                     </header>
-                                    <div v-if="day.entries.length" class="space-y-2">
-                                        <article v-for="entry in day.entries" :key="`${entry.agendaType}-${entry.id}`" class="rounded-xl border bg-white p-3 shadow-sm" :class="entry.agendaType === 'assessment' ? 'border-clinic-100' : 'border-coral-100'">
+                                    <div v-if="day.entries.length" class="space-y-2.5">
+                                        <article v-for="entry in day.entries" :key="`${entry.agendaType}-${entry.id}`" class="rounded-xl border bg-white p-3.5 shadow-sm" :class="entry.agendaType === 'assessment' ? 'border-clinic-100' : 'border-coral-100'">
                                             <p class="inline-flex rounded-full bg-clinic-50 px-2.5 py-1 text-xs font-bold text-clinic-700">
                                                 {{ appointmentTimeOfDay(entry.starts_at) }}<span v-if="entry.agendaType === 'therapy'">–{{ appointmentTimeOfDay(entry.ends_at) }}</span>
                                             </p>
-                                            <p class="mt-1 text-sm font-semibold text-slate-800">{{ entry.patient?.name || 'Pasien' }} <span class="font-mono text-[10px] font-normal text-slate-400">{{ entry.patient?.patient_code || '—' }}</span></p>
-                                            <p v-if="entry.agendaType === 'assessment'" class="mt-1 text-[11px] leading-relaxed text-clinic-700">{{ entry.status === 'awaiting_payment' ? 'Assessment · Belum dibayar' : 'Assessment' }} · {{ entry.therapist?.user?.name || 'Terapis belum ditentukan' }}</p>
-                                            <p v-else class="mt-1 text-[11px] leading-relaxed text-slate-500">{{ entry.therapy_type?.name || 'Terapi' }} · {{ entry.therapist?.user?.name || 'Belum ditentukan' }} · {{ entry.room?.name || 'Belum ditentukan' }}</p>
-                                            <p v-if="entry.agendaType === 'therapy' && entry.payment_warning" role="status" class="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] font-semibold text-amber-800">Belum ada pembayaran atau kuota paket untuk sesi ini.</p>
-                                            <p v-if="entry.agendaType === 'therapy' && entry.assessment_id" class="mt-1 text-[10px] font-semibold text-clinic-700">Assessment tertaut</p>
-                                            <div v-if="entry.agendaType === 'therapy' && ['scheduled', 'confirmed'].includes(entry.status)" class="mt-3 flex flex-wrap gap-2">
-                                                <button type="button" class="min-h-11 flex-1 rounded-full border border-clinic-100 bg-clinic-50 px-3 text-xs font-semibold text-clinic-800 transition-colors hover:bg-clinic-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700" @click="editAppointment(entry)">Ubah jadwal</button>
-                                                <button type="button" :disabled="cancelForm.processing" class="min-h-11 flex-1 rounded-full border border-coral-100 bg-coral-50 px-3 text-xs font-semibold text-coral-700 transition-colors hover:bg-coral-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 disabled:opacity-60" @click="cancelAppointment(entry)">{{ cancelForm.processing ? 'Memproses...' : 'Batalkan' }}</button>
-                                                <button type="button" class="min-h-11 flex-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700" @click="sendWhatsAppReminder(entry)">Kirim WhatsApp</button>
+                                            <p class="mt-2 text-sm font-semibold text-slate-800">
+                                                {{ entry.patient?.name || 'Pasien' }}
+                                                <span class="font-mono text-xs font-normal text-slate-500">({{ entry.patient?.patient_code || '—' }})</span>
+                                            </p>
+                                            <p v-if="entry.agendaType === 'assessment'" class="mt-1 text-xs text-slate-600">
+                                                Assessment · {{ entry.therapist?.user?.name || 'Terapis belum ditentukan' }}
+                                            </p>
+                                            <p v-else class="mt-1 text-xs text-slate-600">
+                                                {{ entry.therapy_type?.name || 'Terapi' }} · {{ entry.therapist?.user?.name || 'Belum ditentukan' }} · {{ entry.room?.name || 'Belum ditentukan' }}
+                                            </p>
+                                            <div v-if="entry.agendaType === 'therapy' && ['scheduled', 'confirmed'].includes(entry.status)" class="mt-3 flex flex-col gap-2">
+                                                <button type="button" class="min-h-9 w-full rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600" @click="sendWhatsAppReminder(entry)">
+                                                    Kirim WhatsApp
+                                                </button>
+                                                <div class="flex gap-2">
+                                                    <button type="button" class="min-h-9 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50" @click="editAppointment(entry)">Ubah jadwal</button>
+                                                    <button type="button" :disabled="cancelForm.processing" class="min-h-9 flex-1 rounded-lg border border-coral-100 bg-coral-50 px-2.5 text-xs font-semibold text-coral-700 hover:bg-coral-100 disabled:opacity-60" @click="cancelAppointment(entry)">{{ cancelForm.processing ? 'Memproses...' : 'Batalkan' }}</button>
+                                                </div>
                                             </div>
-                                            <span v-else-if="entry.agendaType === 'therapy'" class="mt-3 inline-flex rounded bg-slate-100 px-2 py-1 text-[10px] font-semibold capitalize text-slate-600">{{ entry.status.replace('_', ' ') }}</span>
-                                            <button v-else-if="entry.agendaType === 'assessment'" type="button" class="mt-3 min-h-11 w-full rounded-full border border-clinic-100 bg-clinic-50 px-3 text-xs font-semibold text-clinic-800 transition-colors hover:bg-clinic-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700" @click="editAssessmentSchedule(entry)">Ubah jadwal assessment</button>
+                                            <div v-else-if="entry.agendaType === 'assessment'" class="mt-3 flex flex-col gap-2">
+                                                <button type="button" class="min-h-9 w-full rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600" @click="sendWhatsAppReminder(entry)">
+                                                    Kirim WhatsApp
+                                                </button>
+                                                <button type="button" class="min-h-9 w-full rounded-lg border border-clinic-100 bg-clinic-50 px-3 text-xs font-semibold text-clinic-800 hover:bg-clinic-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700" @click="editAssessmentSchedule(entry)">Ubah jadwal assessment</button>
+                                            </div>
                                         </article>
                                     </div>
                                     <p v-else class="rounded-lg border border-dashed border-clinic-100 bg-white/80 px-3 py-3 text-center text-[11px] text-slate-500"><Sparkles :size="13" class="mr-1 inline text-coral-500" />Belum ada agenda</p>
@@ -1054,44 +1099,66 @@ function sendWhatsAppReminder(appointment) {
                         </div>
                     </div>
 
-                    <div v-else-if="agendaEntries.length" class="divide-y divide-slate-100">
-                        <article v-for="entry in agendaEntries" :key="`${entry.agendaType}-${entry.id}`" class="grid gap-4 px-4 py-4 transition-colors hover:bg-slate-50/70 sm:px-5 lg:grid-cols-[150px_minmax(0,1fr)_250px] lg:items-center">
-                            <div class="rounded-lg bg-clinic-50 px-3 py-2.5 text-sm font-semibold leading-5 text-clinic-800 lg:bg-transparent lg:px-0 lg:py-0">
-                                <span class="block text-[11px] font-medium uppercase tracking-wide text-slate-500">Tanggal &amp; waktu</span>
-                                <span class="mt-0.5 block">{{ dateTime(entry.starts_at) }}</span>
+                    <div v-else-if="patientAgendas.length" class="space-y-3 p-4 sm:p-5">
+                        <article v-for="group in patientAgendas" :key="group.patient?.id || group.entries[0]?.id" class="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm">
+                            <!-- Header: Nama Anak & Kode Pasien -->
+                            <div class="border-b border-slate-100 pb-3">
+                                <h3 class="text-base font-bold text-slate-900">
+                                    {{ group.patient?.name || 'Pasien' }}
+                                    <span class="ml-1.5 font-mono text-xs font-normal text-slate-500">({{ group.patient?.patient_code || '—' }})</span>
+                                </h3>
                             </div>
 
-                            <div class="min-w-0">
-                                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                    <h3 class="text-sm font-semibold leading-5 text-slate-900">{{ entry.patient?.name || 'Pasien' }}</h3>
-                                    <span class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600">{{ entry.patient?.patient_code || '—' }}</span>
-                                </div>
-                                <div v-if="entry.agendaType === 'assessment'" class="mt-2 space-y-1 text-xs leading-5 text-slate-600">
-                                    <p><span class="font-semibold text-clinic-700">Assessment</span></p>
-                                    <p><span class="text-slate-500">Terapis:</span> {{ entry.therapist?.user?.name || 'Belum ditentukan' }}</p>
-                                </div>
-                                <div v-else class="mt-2 grid gap-x-4 gap-y-1 text-xs leading-5 text-slate-600 sm:grid-cols-2">
-                                    <p><span class="text-slate-500">Jenis terapi:</span> <span class="font-medium text-slate-800">{{ entry.therapy_type?.name || 'Terapi' }}</span></p>
-                                    <p><span class="text-slate-500">Durasi:</span> {{ sessionDuration(entry) }}</p>
-                                    <p><span class="text-slate-500">Terapis:</span> {{ entry.therapist?.user?.name || 'Belum ditentukan' }}</p>
-                                    <p><span class="text-slate-500">Ruangan:</span> {{ entry.room?.name || 'Belum ditentukan' }}</p>
-                                </div>
-                                <div v-if="entry.agendaType === 'therapy' && entry.payment_warning" class="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium leading-5 text-amber-800">Belum ada pembayaran atau kuota paket untuk sesi ini.</div>
-                                <div v-if="entry.agendaType === 'therapy' && entry.assessment_id" class="mt-2 inline-flex rounded-full bg-clinic-50 px-2.5 py-1 text-[11px] font-semibold text-clinic-700">Assessment tertaut</div>
-                            </div>
+                            <!-- List of Schedules for this Child -->
+                            <div class="divide-y divide-slate-100">
+                                <div v-for="(entry, index) in group.entries" :key="`${entry.agendaType}-${entry.id}`" :class="index > 0 ? 'mt-4 pt-4' : 'pt-3'">
+                                    <!-- Schedule Details: No icons, no badges, clean alignment -->
+                                    <div class="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                                        <div>
+                                            <span class="block text-[11px] font-medium text-slate-400">Jadwal Sesi</span>
+                                            <span class="mt-0.5 block font-semibold text-slate-800">{{ dateTime(entry.starts_at) }}</span>
+                                        </div>
+                                        <div>
+                                            <span class="block text-[11px] font-medium text-slate-400">Layanan</span>
+                                            <span class="mt-0.5 block font-semibold text-slate-800">
+                                                {{ entry.agendaType === 'assessment' ? 'Assessment Pasien' : (entry.therapy_type?.name || 'Terapi') }}
+                                                <span v-if="entry.agendaType === 'therapy'" class="text-[11px] font-normal text-slate-500">({{ sessionDuration(entry) }})</span>
+                                            </span>
+                                        </div>
+                                        <div>
+                                            <span class="block text-[11px] font-medium text-slate-400">Terapis</span>
+                                            <span class="mt-0.5 block font-semibold text-slate-800">{{ entry.therapist?.user?.name || 'Belum ditentukan' }}</span>
+                                        </div>
+                                        <div>
+                                            <span class="block text-[11px] font-medium text-slate-400">Ruangan</span>
+                                            <span class="mt-0.5 block font-semibold text-slate-800">{{ entry.agendaType === 'assessment' ? 'Ruang Assessment' : (entry.room?.name || 'Belum ditentukan') }}</span>
+                                        </div>
+                                    </div>
 
-                            <div class="flex flex-col gap-2 lg:items-stretch">
-                                <div class="flex flex-wrap gap-1.5">
-                                    <span class="rounded-full px-2.5 py-1 text-[11px] font-semibold capitalize" :class="entry.agendaType === 'assessment' ? 'bg-clinic-50 text-clinic-700' : 'bg-slate-100 text-slate-700'">{{ entry.agendaType === 'assessment' ? entry.status === 'awaiting_payment' ? 'Assessment · Belum dibayar' : 'Assessment terjadwal' : entry.status.replace('_', ' ') }}</span>
-                                    <span v-if="entry.agendaType === 'therapy' && entry.payment_warning" class="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">Belum dibayar</span>
-                                </div>
-                                <div v-if="entry.agendaType === 'assessment'" class="grid grid-cols-2 gap-2">
-                                    <button type="button" class="col-span-2 min-h-10 rounded-lg border border-clinic-200 bg-white px-3 text-xs font-semibold text-clinic-800 transition-colors hover:bg-clinic-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700" @click="editAssessmentSchedule(entry)">Ubah jadwal assessment</button>
-                                </div>
-                                <div v-else-if="['scheduled', 'confirmed'].includes(entry.status)" class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
-                                    <button type="button" class="min-h-10 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700" @click="editAppointment(entry)">Ubah jadwal</button>
-                                    <button type="button" :disabled="cancelForm.processing" class="min-h-10 rounded-lg border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 disabled:opacity-60" @click="cancelAppointment(entry)">{{ cancelForm.processing ? 'Memproses...' : 'Batalkan' }}</button>
-                                    <button type="button" class="col-span-2 min-h-10 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 sm:col-span-1 lg:col-span-2" @click="sendWhatsAppReminder(entry)">Kirim WhatsApp</button>
+                                    <!-- Action Buttons: No icons, clean and neat -->
+                                    <div class="mt-3.5 flex flex-col gap-2.5 border-t border-slate-100/80 pt-3 sm:flex-row sm:items-center sm:justify-between">
+                                        <div class="order-2 flex flex-wrap items-center gap-2 sm:order-1">
+                                            <template v-if="entry.agendaType === 'assessment'">
+                                                <button type="button" class="min-h-9 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700" @click="editAssessmentSchedule(entry)">
+                                                    Ubah jadwal assessment
+                                                </button>
+                                            </template>
+                                            <template v-else-if="['scheduled', 'confirmed'].includes(entry.status)">
+                                                <button type="button" class="min-h-9 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700" @click="editAppointment(entry)">
+                                                    Ubah jadwal
+                                                </button>
+                                                <button type="button" :disabled="cancelForm.processing" class="min-h-9 rounded-lg border border-rose-200 bg-white px-3.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 disabled:opacity-60" @click="cancelAppointment(entry)">
+                                                    {{ cancelForm.processing ? 'Memproses...' : 'Batalkan' }}
+                                                </button>
+                                            </template>
+                                        </div>
+
+                                        <div class="order-1 sm:order-2">
+                                            <button type="button" class="min-h-9 w-full rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-emerald-700 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 sm:w-auto" @click="sendWhatsAppReminder(entry)">
+                                                Kirim WhatsApp
+                                            </button>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </article>

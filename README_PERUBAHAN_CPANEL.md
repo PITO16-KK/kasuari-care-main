@@ -1,8 +1,44 @@
 # Pembaruan Aplikasi cPanel Kasuari Care
 
-Paket terbaru: `KASUARI_CARE_CPANEL_UPDATE_2026-11-21_v6.zip`.
+Paket pembaruan:
+1. **`kasuari-care-cpanel-update-2026-11-24.zip`** (±560 KB) — **Disarankan untuk update aplikasi yang sudah berjalan di cPanel.** Berisi file aplikasi, controller, views, routes, migrations, dan compiled assets terbaru tanpa menimpa folder `vendor/`.
+2. **`kasuari-Care-updated.zip`** (±24.5 MB) — **Paket instalasi lengkap.** Menyertakan folder `vendor/` lengkap, siap pakai jika melakukan instalasi baru / fresh deployment.
 
-Paket ini mencakup 6 pembaruan utama sesuai kebutuhan operasional klinik:
+---
+
+### Pembaruan Utama Terbaru (24 November 2026):
+10. **Pemisahan Hak Akses Menu & Formulir Pengeluaran vs Penggajian (`/finance/records`):**
+    - **Front Office / Admin Kasir:** Hanya melihat dan mencatat pengeluaran operasional klinik (judul menu & halaman: **"Pengeluaran"**). Formulir penggajian terapis disembunyikan dan antarmuka otomatis menyesuaikan layout 1 kolom penuh yang rapi dan proporsional.
+    - **Owner:** Memiliki akses lengkap terhadap pengeluaran operasional serta penggajian terapis (judul menu & halaman: **"Pengeluaran & gaji"**) dilengkapi ringkasan periode komprehensif.
+11. **Penyempurnaan Navigasi Sidebar & Indikator Aktif (`MainLayout.vue`):**
+    - Perapian menu sidebar: Akses produk telah terintegrasi di tab Produk & Buku pada menu Paket Terapi, serta assessment terhubung pada alur registrasi & penjadwalan.
+    - Halaman terapis disederhanakan langsung ke data pasien binaan.
+    - Tab menu aktif tetap tersorot akurat saat membuka sub-halaman terkait.
+12. **Rekonsiliasi Otomatis Tagihan Assessment & POS Multi-Item (`SaleController.php`):**
+    - Pembayaran assessment yang digabung dengan produk/layanan lain di kasir POS otomatis melunasi tagihan assessment terkait.
+    - Sistem secara otomatis merekonsiliasi dan membatalkan tagihan pending ganda saat kasir membuka daftar tagihan (`/bills?type=assessment`).
+    - Penanganan output buffering (`ob_clean`) saat mengunduh/melihat bukti pembayaran transfer/QRIS agar file gambar/PDF tidak corrupt di cPanel.
+
+---
+
+### Pembaruan Sebelumnya (23 November 2026):
+7. **Perbaikan Query Relasi Pasien - Terapis pada Assessment & Laporan Sesi:**
+   - Pasien yang dijadwalkan sesi assessment dengan Terapis A otomatis terhubung dan tampil di data pasien Terapis A (`/patients`).
+   - Riwayat sesi assessment pasien muncul lengkap di modal rincian pasien (`/patients/{id}/details`).
+   - Sesi assessment muncul di Laporan Sesi Terapis A (`/sessions`) dan saat Owner memfilter laporan per terapis (`/sessions?therapist_id=...`).
+   - Assessment dihitung sebagai sesi yang diselesaikan oleh terapis pada statistik laporan sesi (`reports_count`), metrik dashboard (`completedSessions`), dan sesi bulanan klinik.
+8. **Penyederhanaan UI/UX Daftar Pasien Jadwal Terapi & Pesan WhatsApp:**
+   - Tampilan agenda daftar pasien kini disatukan menjadi **1 card per anak** (`patientAgendas`) sehingga tidak bertumpuk/bersarang.
+   - Menghilangkan badge yang membuat teks saling timpa (*Assessment tertaut, Terapi, Terjadwal, Nomor telepon*).
+   - Menghilangkan icon dekoratif agar antarmuka bersih dan minimalis.
+   - Pesan pengingat jadwal langsung via WhatsApp diformat rapi dengan baris dan label tebal (*bold*) tanpa emoji.
+9. **Opsi Hapus Item Berikon Tong Sampah pada Kasir & POS (`/sales/create`):**
+   - Kasir dapat menghapus item yang sudah dimasukkan ke keranjang transaksi sebelum konfirmasi pembayaran lunas (*fix* pembayaran).
+   - Dilengkapi icon tong sampah (`Trash2`) berwarna merah/rose di daftar item transaksi dan di panel ringkasan pembayaran samping.
+
+---
+
+Paket ini mencakup pembaruan operasional klinik sebelumnya:
 
 1. **Pencarian Pasien pada Form Jadwal Terapi:**
    - Input nama/kode pasien mendukung pengetikan langsung dengan filter autocomplete responsif.

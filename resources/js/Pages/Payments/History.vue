@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
 import { FileText } from '@lucide/vue';
 import MainLayout from '../../Layouts/MainLayout.vue';
+import { paginationLabel } from '../../utils/pagination';
 
 const props = defineProps({ filters: Object, summary: Object, payments: Object, therapists: Array });
 const form = useForm({
@@ -192,8 +193,8 @@ function applyFilters() {
             </div>
             <nav v-if="payments?.links?.length > 3" aria-label="Halaman riwayat pembayaran" class="flex flex-wrap justify-center gap-1 border-t border-slate-100 px-4 py-3">
                 <template v-for="link in payments.links" :key="link.label">
-                    <Link v-if="link.url" :href="link.url" preserve-scroll class="rounded-md border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'" v-html="link.label" />
-                    <span v-else class="rounded-md border border-slate-100 px-3 py-2 text-xs text-slate-300" v-html="link.label"></span>
+                    <Link v-if="link.url" :href="link.url" preserve-scroll class="rounded-md border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'">{{ paginationLabel(link.label) }}</Link>
+                    <span v-else class="rounded-md border border-slate-100 px-3 py-2 text-xs text-slate-300">{{ paginationLabel(link.label) }}</span>
                 </template>
             </nav>
         </section>

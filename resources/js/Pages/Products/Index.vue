@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import { BookOpen, PackageCheck, Pencil, Plus, Search, Trash2, X } from '@lucide/vue';
 import MainLayout from '../../Layouts/MainLayout.vue';
+import { paginationLabel } from '../../utils/pagination';
 
 const props = defineProps({
     products: { type: Object, default: () => ({ data: [] }) },
@@ -341,8 +342,7 @@ function deleteProduct(product) {
                     :href="link.url ?? '#'"
                     class="rounded border px-2.5 py-1 text-xs"
                     :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'"
-                    v-html="link.label"
-                />
+                >{{ paginationLabel(link.label) }}</Link>
             </div>
         </section>
     </MainLayout>

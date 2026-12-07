@@ -10,4 +10,5 @@ Route::post('/integrations/google-form/intakes', GoogleFormIntakeWebhookControll
     ->name('integrations.google-form.intakes.store');
 
 Route::post('/integrations/google-form/pendaftaran', [GoogleFormRegistrationController::class, 'store'])
+    ->middleware('throttle:30,1')
     ->name('integrations.google-form.pendaftaran.store');

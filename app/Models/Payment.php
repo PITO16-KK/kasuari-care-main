@@ -11,7 +11,7 @@ class Payment extends Model
 
     protected $hidden = ['proof_path'];
 
-    protected $appends = ['has_proof'];
+    protected $appends = ['has_proof', 'proof_url'];
 
     protected function casts(): array
     {
@@ -21,6 +21,13 @@ class Payment extends Model
     public function getHasProofAttribute(): bool
     {
         return filled($this->proof_path);
+    }
+
+    public function getProofUrlAttribute(): ?string
+    {
+        return filled($this->proof_path) && $this->exists
+            ? route('payments.proof', $this, false)
+            : null;
     }
 
     public function sale(): BelongsTo

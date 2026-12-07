@@ -38,7 +38,10 @@ class AppointmentController extends Controller
             && $requestedAssessmentId !== null
             && Assessment::query()->whereKey($requestedAssessmentId)
                 ->where('patient_id', $initialPatientId)
-                ->where('status', 'completed')
+                ->where(function ($query): void {
+                    $query->where('status', 'completed')
+                        ->orWhere('attendance_status', 'present');
+                })
                 ->exists()
                 ? $requestedAssessmentId
                 : null;
@@ -175,9 +178,11 @@ class AppointmentController extends Controller
         })->map(fn (int $appointmentId): int => $appointmentId)->unique()->values();
         $latestAssessmentCompletion = DB::table('assessments')
             ->select('patient_id')
-            ->selectRaw('MAX(completed_at) as latest_evaluation_at')
-            ->where('status', 'completed')
-            ->whereNotNull('completed_at')
+            ->selectRaw('MAX(COALESCE(completed_at, scheduled_at, updated_at)) as latest_evaluation_at')
+            ->where(function ($query): void {
+                $query->where('status', 'completed')
+                    ->orWhere('attendance_status', 'present');
+            })
             ->groupBy('patient_id');
         $patientEvaluationSessionCounts = DB::table('appointments')
             ->join('session_reports', 'session_reports.appointment_id', '=', 'appointments.id')
@@ -229,20 +234,28 @@ class AppointmentController extends Controller
 
         return Inertia::render('Scheduling/Index', [
             'appointments' => $appointments,
-            'scheduledAssessments' => Assessment::with(['patient:id,patient_code,name', 'therapist.user:id,name'])
+            'scheduledAssessments' => Assessment::with(['patient:id,patient_code,name,primary_whatsapp', 'therapist.user:id,name'])
                 ->whereHas('patient')
                 ->whereIn('status', ['awaiting_payment', 'paid', 'scheduled'])
+                ->where(function ($query): void {
+                    $query->whereNull('attendance_status')
+                        ->orWhere('attendance_status', '!=', 'present');
+                })
                 ->where('scheduled_at', '>=', now()->startOfDay())
                 ->orderBy('scheduled_at')->limit(60)
-                ->get(['id', 'patient_id', 'therapist_profile_id', 'scheduled_at', 'status']),
+                ->get(['id', 'patient_id', 'therapist_profile_id', 'scheduled_at', 'status', 'attendance_status']),
             'patients' => Patient::where('is_active', true)->orderBy('name')->get(['id', 'patient_code', 'name']),
             'initialPatientId' => $initialPatientId,
             'initialAssessmentId' => $initialAssessmentId,
-            'assessments' => Assessment::where('status', 'completed')
+            'assessments' => Assessment::query()
+                ->where(function ($query): void {
+                    $query->where('status', 'completed')
+                        ->orWhere('attendance_status', 'present');
+                })
                 ->whereHas('patient')
                 ->with('recommendations.therapyType:id,code,name')
                 ->latest()
-                ->get(['id', 'patient_id', 'scheduled_at', 'chief_complaint', 'summary', 'created_at']),
+                ->get(['id', 'patient_id', 'scheduled_at', 'chief_complaint', 'summary', 'created_at', 'status', 'attendance_status']),
             'patientPackages' => $patientPackages,
             'patientEvaluationSessionCounts' => $patientEvaluationSessionCounts,
             'patientTherapists' => $patientTherapists,
@@ -258,7 +271,10 @@ class AppointmentController extends Controller
             'patient_id' => ['required', 'exists:patients,id'],
             'assessment_id' => ['required', Rule::exists('assessments', 'id')->where(fn ($query) => $query
                 ->where('patient_id', $request->input('patient_id'))
-                ->where('status', 'completed'))],
+                ->where(function ($statusQuery): void {
+                    $statusQuery->where('status', 'completed')
+                        ->orWhere('attendance_status', 'present');
+                }))],
             'therapy_type_id' => ['required', Rule::exists('therapy_types', 'id')->where('is_active', true)],
             'therapist_profile_id' => ['required', 'integer', $this->therapistAssignmentRule($request)],
             'room_id' => ['required', 'exists:rooms,id'],
@@ -309,7 +325,10 @@ class AppointmentController extends Controller
             'patient_id' => ['required', 'exists:patients,id'],
             'assessment_id' => ['required', Rule::exists('assessments', 'id')->where(fn ($query) => $query
                 ->where('patient_id', $request->input('patient_id'))
-                ->where('status', 'completed'))],
+                ->where(function ($statusQuery): void {
+                    $statusQuery->where('status', 'completed')
+                        ->orWhere('attendance_status', 'present');
+                }))],
             'therapy_type_id' => ['required', Rule::exists('therapy_types', 'id')->where(fn (Builder $query) => $query
                 ->where('is_active', true)
                 ->orWhere('id', $appointment->therapy_type_id))],
@@ -667,9 +686,12 @@ class AppointmentController extends Controller
     {
         $latestEvaluationAt = DB::table('assessments')
             ->where('patient_id', $patientId)
-            ->where('status', 'completed')
-            ->whereNotNull('completed_at')
-            ->max('completed_at');
+            ->where(function ($query): void {
+                $query->where('status', 'completed')
+                    ->orWhere('attendance_status', 'present');
+            })
+            ->selectRaw('MAX(COALESCE(completed_at, scheduled_at, updated_at)) as latest_at')
+            ->value('latest_at');
         $completedSessions = Appointment::query()
             ->where('patient_id', $patientId)
             ->where('status', 'completed')

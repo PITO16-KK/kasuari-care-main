@@ -3,10 +3,12 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
 import { Activity, Camera, Check, ChevronDown, ClipboardCheck } from '@lucide/vue';
 import MainLayout from '../../Layouts/MainLayout.vue';
+import { paginationLabel } from '../../utils/pagination';
 
 const props = defineProps({
     appointments: Object,
     canFilterTherapist: Boolean,
+    canEditReport: { type: Boolean, default: true },
     filters: Object,
     therapists: Array,
 });
@@ -19,6 +21,7 @@ const filtersForm = useForm({
     date: props.filters.date,
     month: props.filters.month,
     therapist_id: String(props.filters.therapist_id ?? ''),
+    sort: props.filters.sort ?? 'latest',
 });
 const form = useForm({ activities: '', parent_notes: '', homework: '', photo: null, remove_photo: false });
 const photoPreviewUrl = ref(null);
@@ -139,10 +142,12 @@ function cancelReportEdit(appointmentId) {
 }
 
 function submit(appointment) {
-    const url = `/sessions/${appointment.id}/report`;
+    const url = appointment.is_assessment
+        ? `/sessions/assessments/${appointment.assessment_id}/report`
+        : `/sessions/${appointment.id}/report`;
     const options = {
         preserveScroll: true,
-        forceFormData: true,
+        forceFormData: !appointment.is_assessment,
         onSuccess: () => {
             activeId.value = null;
             viewingReportId.value = appointment.id;
@@ -184,16 +189,18 @@ const time = (value) => new Intl.DateTimeFormat('id-ID', {
     <MainLayout>
         <div class="space-y-5">
             <header>
-                <p class="text-xs font-bold uppercase tracking-wide text-clinic-600">Ruang terapis</p>
+                <p class="text-xs font-bold uppercase tracking-wide text-clinic-600">{{ canEditReport ? 'Ruang terapis' : 'Monitoring laporan' }}</p>
                 <h1 class="mt-1 text-2xl font-bold text-clinic-900">Laporan sesi</h1>
-                <p class="mt-1 max-w-2xl text-sm leading-6 text-slate-600">Catat aktivitas dan rekomendasi rumah setelah sesi berlangsung.</p>
+                <p class="mt-1 max-w-2xl text-sm leading-6 text-slate-600">
+                    {{ canEditReport ? 'Catat aktivitas dan rekomendasi rumah setelah sesi berlangsung.' : 'Daftar laporan sesi (SOAP) yang sudah diinput oleh masing-masing terapis untuk setiap pasien.' }}
+                </p>
             </header>
 
             <form class="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5" @submit.prevent="applyFilters">
                 <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     <label class="field-label">
                         Periode
-                        <select v-model="filtersForm.period" class="field-input">
+                        <select v-model="filtersForm.period" class="field-input" @change="applyFilters">
                             <option value="daily">Harian</option>
                             <option value="weekly">Mingguan, mulai Senin</option>
                             <option value="monthly">Bulanan</option>
@@ -201,17 +208,19 @@ const time = (value) => new Intl.DateTimeFormat('id-ID', {
                     </label>
                     <label v-if="filtersForm.period !== 'monthly'" class="field-label">
                         {{ filtersForm.period === 'weekly' ? 'Tanggal dalam minggu' : 'Tanggal sesi' }}
-                        <input v-model="filtersForm.date" type="date" class="field-input" required>
+                        <input v-model="filtersForm.date" type="date" class="field-input" required @change="applyFilters">
                     </label>
                     <label v-else class="field-label">
                         Bulan sesi
-                        <input v-model="filtersForm.month" type="month" class="field-input" required>
+                        <input v-model="filtersForm.month" type="month" class="field-input" required @change="applyFilters">
                     </label>
                     <label v-if="canFilterTherapist" class="field-label">
                         Terapis yang ditugaskan
-                        <select v-model="filtersForm.therapist_id" class="field-input">
+                        <select v-model="filtersForm.therapist_id" class="field-input" @change="applyFilters">
                             <option value="">Semua terapis</option>
-                            <option v-for="therapist in therapists" :key="therapist.id" :value="String(therapist.id)">{{ therapist.user?.name || 'Terapis' }}</option>
+                            <option v-for="therapist in therapists" :key="therapist.id" :value="String(therapist.id)">
+                                {{ therapist.user?.name || 'Terapis' }}
+                            </option>
                         </select>
                     </label>
                     <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -238,8 +247,10 @@ const time = (value) => new Intl.DateTimeFormat('id-ID', {
             <section class="overflow-hidden rounded-xl border border-slate-200 bg-white">
                 <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
                     <div>
-                        <h2 class="text-sm font-bold text-clinic-900 sm:text-base">Sesi pada periode terpilih</h2>
-                        <p class="mt-1 text-xs leading-5 text-slate-600">{{ appointments?.total ?? 0 }} sesi ditemukan. Laporan hanya dapat dikirim sesuai sisa kuota paket.</p>
+                        <h2 class="text-sm font-bold text-clinic-900 sm:text-base">{{ canEditReport ? 'Sesi pada periode terpilih' : 'Laporan sesi yang sudah diinput terapis' }}</h2>
+                        <p class="mt-1 text-xs leading-5 text-slate-600">
+                            {{ canEditReport ? `${appointments?.total ?? 0} sesi ditemukan. Laporan hanya dapat dikirim sesuai sisa kuota paket.` : `${appointments?.total ?? 0} laporan sesi yang telah diselesaikan oleh terapis pada periode ini.` }}
+                        </p>
                     </div>
                     <Activity :size="20" class="mt-0.5 shrink-0 text-clinic-700" aria-hidden="true" />
                 </div>
@@ -291,6 +302,13 @@ const time = (value) => new Intl.DateTimeFormat('id-ID', {
                                 {{ viewingReportId === appointment.id ? 'Tutup hasil sesi' : 'Lihat hasil sesi' }}
                                 <ChevronDown :size="16" aria-hidden="true" />
                             </button>
+                            <span
+                                v-else-if="appointment.is_assessment"
+                                class="inline-flex min-h-10 items-center self-start rounded-lg bg-clinic-50 px-3 text-sm font-semibold text-clinic-800 sm:self-auto"
+                                role="status"
+                            >
+                                {{ appointment.attendance_status === 'present' || appointment.status === 'completed' ? 'Sesi assessment selesai' : 'Terjadwal assessment' }}
+                            </span>
                             <span v-else class="inline-flex min-h-10 items-center self-start rounded-lg bg-amber-50 px-3 text-sm font-semibold text-amber-800 sm:self-auto" role="status">
                                 Di luar kuota paket aktif
                             </span>
@@ -334,7 +352,7 @@ const time = (value) => new Intl.DateTimeFormat('id-ID', {
                                 </a>
                             </div>
 
-                            <div class="mt-4 flex justify-end">
+                            <div v-if="canEditReport" class="mt-4 flex justify-end">
                                 <button
                                     type="button"
                                     class="inline-flex min-h-11 items-center justify-center rounded-lg bg-clinic-700 px-4 text-sm font-semibold text-white transition-colors hover:bg-clinic-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700"
@@ -348,7 +366,7 @@ const time = (value) => new Intl.DateTimeFormat('id-ID', {
                         </section>
 
                         <form
-                            v-if="activeId === appointment.id"
+                            v-if="canEditReport && activeId === appointment.id"
                             :id="`session-report-${appointment.id}`"
                             class="mt-4 grid gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5"
                             @submit.prevent="submit(appointment)"
@@ -390,7 +408,7 @@ const time = (value) => new Intl.DateTimeFormat('id-ID', {
                                 </label>
                             </div>
 
-                            <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                            <div v-if="!appointment.is_assessment" class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                                 <label class="field-label">
                                     Foto dokumentasi sesi
                                     <input
@@ -485,9 +503,8 @@ const time = (value) => new Intl.DateTimeFormat('id-ID', {
                             :aria-current="link.active ? 'page' : undefined"
                             class="inline-flex min-h-11 items-center rounded-md border px-3 py-2 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-clinic-700"
                             :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'"
-                            v-html="link.label"
-                        />
-                        <span v-else class="inline-flex min-h-11 items-center rounded-md border border-slate-100 px-3 py-2 text-xs text-slate-400" v-html="link.label"></span>
+                        >{{ paginationLabel(link.label) }}</Link>
+                        <span v-else class="inline-flex min-h-11 items-center rounded-md border border-slate-100 px-3 py-2 text-xs text-slate-400">{{ paginationLabel(link.label) }}</span>
                     </template>
                 </nav>
             </section>

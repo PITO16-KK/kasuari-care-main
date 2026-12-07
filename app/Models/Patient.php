@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Facades\DB;
@@ -87,5 +88,53 @@ class Patient extends Model
     public function packages()
     {
         return $this->hasMany(PatientPackage::class);
+    }
+
+    /**
+     * Scope patients to those assigned to a therapist when the user cannot manage all patients.
+     *
+     * @param  Builder<Patient>  $query
+     * @return Builder<Patient>
+     */
+    public function scopeAccessibleBy(Builder $query, User $user): Builder
+    {
+        if ($user->hasAnyRole(['owner', 'front_office'])) {
+            return $query;
+        }
+
+        return $query->where(function (Builder $patientQuery) use ($user): void {
+            $patientQuery
+                ->whereHas(
+                    'therapists',
+                    fn (Builder $therapistQuery) => $therapistQuery->where('therapist_profiles.user_id', $user->id)
+                )
+                ->orWhereHas(
+                    'assessments.therapist',
+                    fn (Builder $therapistQuery) => $therapistQuery->where('therapist_profiles.user_id', $user->id)
+                )
+                ->orWhereHas(
+                    'appointments',
+                    fn (Builder $appointmentQuery) => $appointmentQuery
+                        ->where('status', '!=', 'cancelled')
+                        ->whereHas(
+                            'therapist',
+                            fn (Builder $therapistQuery) => $therapistQuery->where('therapist_profiles.user_id', $user->id)
+                        )
+                );
+        });
+    }
+
+    public function isAccessibleBy(User $user): bool
+    {
+        if ($user->hasAnyRole(['owner', 'front_office'])) {
+            return true;
+        }
+
+        return $this->therapists()->where('therapist_profiles.user_id', $user->id)->exists()
+            || $this->assessments()->whereHas('therapist', fn (Builder $query) => $query->where('therapist_profiles.user_id', $user->id))->exists()
+            || $this->appointments()
+                ->where('status', '!=', 'cancelled')
+                ->whereHas('therapist', fn (Builder $query) => $query->where('therapist_profiles.user_id', $user->id))
+                ->exists();
     }
 }

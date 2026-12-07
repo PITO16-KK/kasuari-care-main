@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
-import { Banknote, CreditCard, PackageCheck, ShoppingBag } from '@lucide/vue';
+import { Banknote, CreditCard, PackageCheck, ShoppingBag, Trash2 } from '@lucide/vue';
 import MainLayout from '../../Layouts/MainLayout.vue';
 
 const props = defineProps({ patients: Array, packages: Array, patientPackages: Array, services: Array, products: Array });
@@ -46,7 +46,9 @@ const draftItems = computed(() => draftLineType.value === 'package'
     ? (props.packages ?? [])
     : draftLineType.value === 'product'
         ? (props.products ?? [])
-        : (props.services ?? []).filter((item) => item.service_type === draftLineType.value));
+        : draftLineType.value === 'session'
+            ? (props.services ?? []).filter((item) => ['session', 'assessment'].includes(item.service_type))
+            : (props.services ?? []).filter((item) => item.service_type === draftLineType.value));
 const selectedItem = computed(() => draftItems.value.find((item) => Number(item.id) === Number(draftItemId.value)));
 const patientPackages = computed(() => (props.patientPackages ?? [])
     .filter((item) => Number(item.patient_id) === Number(form.patient_id))
@@ -242,21 +244,39 @@ function submit() { form.post('/sales'); }
                         <p v-if="form.errors.items" role="alert" class="field-error">{{ form.errors.items }}</p>
                     </section>
 
-                    <section aria-labelledby="sale-cart-title" class="rounded-md border border-slate-200 p-3 sm:p-4">
+                    <section aria-labelledby="sale-cart-title" class="rounded-lg border border-slate-200 p-3 sm:p-4">
                         <div class="flex items-baseline justify-between gap-3">
                             <h3 id="sale-cart-title" class="text-xs font-bold text-slate-700">Item transaksi</h3>
-                            <span class="text-[11px] text-slate-500">{{ cartItems.length }} item</span>
+                            <span class="text-[11px] font-medium text-slate-500">{{ cartItems.length }} item</span>
                         </div>
                         <p v-if="!cartItems.length" class="mt-3 text-xs text-slate-500">Belum ada item. Tambahkan item sebelum melanjutkan pembayaran.</p>
-                        <div v-else class="mt-3 space-y-2">
-                            <div v-for="(item, index) in cartItems" :key="item.key" class="grid gap-2 rounded-md border border-slate-100 bg-white p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
-                                <div class="min-w-0">
-                                    <p class="truncate text-xs font-semibold text-slate-800">{{ item.name }}</p>
-                                    <p class="mt-1 text-[10px] text-slate-500">{{ item.line_type === 'package' ? 'Paket terapi' : item.line_type === 'session' ? 'Sesi eceran' : 'Produk' }} · {{ money(item.unitPrice) }} per item</p>
+                        <div v-else class="mt-3 space-y-2.5">
+                            <div v-for="(item, index) in cartItems" :key="item.key" class="flex flex-col gap-2 rounded-lg border border-slate-100 bg-white p-3 sm:flex-row sm:items-center sm:justify-between transition-colors hover:border-slate-200">
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex items-center gap-2">
+                                        <span class="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
+                                            {{ item.line_type === 'package' ? 'Paket' : item.line_type === 'session' ? 'Sesi' : 'Produk' }}
+                                        </span>
+                                        <p class="truncate text-xs font-bold text-slate-800">{{ item.name }}</p>
+                                    </div>
+                                    <p class="mt-1 text-[11px] text-slate-500">
+                                        {{ money(item.unitPrice) }} × {{ item.quantity }} item
+                                        <span v-if="form.errors['items.' + index + '.quantity']" class="field-error inline ml-2">{{ form.errors['items.' + index + '.quantity'] }}</span>
+                                    </p>
                                 </div>
-                                <span class="text-xs text-slate-600">Jumlah: {{ item.quantity }} <span v-if="form.errors['items.' + index + '.quantity']" class="field-error">{{ form.errors['items.' + index + '.quantity'] }}</span></span>
-                                <span class="text-xs font-semibold text-slate-700 sm:text-right">{{ money(item.lineTotal) }}</span>
-                                <button type="button" class="min-h-9 rounded-md px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50" :aria-label="`Hapus ${item.name} dari transaksi`" @click="removeItem(item.key)">Hapus</button>
+                                <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0 border-t border-slate-50 pt-2 sm:border-t-0 sm:pt-0">
+                                    <span class="text-xs font-bold text-slate-800 sm:text-right">{{ money(item.lineTotal) }}</span>
+                                    <button
+                                        type="button"
+                                        class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 hover:text-rose-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700"
+                                        :title="`Hapus ${item.name} dari transaksi`"
+                                        :aria-label="`Hapus ${item.name} dari transaksi`"
+                                        @click="removeItem(item.key)"
+                                    >
+                                        <Trash2 :size="15" />
+                                        <span>Hapus</span>
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </section>
@@ -322,12 +342,23 @@ function submit() { form.post('/sales'); }
                 </div>
                 <div class="p-5">
                     <div v-if="cartItems.length" class="space-y-3">
-                        <div v-for="item in cartItems" :key="item.key" class="flex justify-between gap-3 text-xs">
-                            <div class="min-w-0">
+                        <div v-for="item in cartItems" :key="item.key" class="flex items-center justify-between gap-3 text-xs border-b border-slate-50 pb-2.5 last:border-b-0 last:pb-0">
+                            <div class="min-w-0 flex-1">
                                 <div class="truncate font-bold text-slate-800">{{ item.name }}</div>
-                                <div class="mt-1 text-[11px] text-slate-500">{{ item.quantity }} × {{ money(item.unitPrice) }}</div>
+                                <div class="mt-0.5 text-[11px] text-slate-500">{{ item.quantity }} × {{ money(item.unitPrice) }}</div>
                             </div>
-                            <div class="shrink-0 font-semibold text-slate-700">{{ money(item.lineTotal) }}</div>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <span class="font-semibold text-slate-700">{{ money(item.lineTotal) }}</span>
+                                <button
+                                    type="button"
+                                    class="grid size-7 place-items-center rounded text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-rose-600"
+                                    :title="`Hapus ${item.name} dari ringkasan`"
+                                    :aria-label="`Hapus ${item.name} dari ringkasan`"
+                                    @click="removeItem(item.key)"
+                                >
+                                    <Trash2 :size="14" />
+                                </button>
+                            </div>
                         </div>
                     </div>
                     <div v-else class="py-5 text-center text-xs text-slate-400">Tambahkan item untuk melihat ringkasan.</div>

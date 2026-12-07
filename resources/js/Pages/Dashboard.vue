@@ -190,7 +190,7 @@ function scheduleTherapyBadge(code) {
                     </div>
                 </div>
                 <template v-if="isTherapistDashboard">
-                    <Link href="/assessments" class="inline-flex h-11 items-center gap-2 rounded-lg border border-[#e5e2d9] bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-[#f9f8f4]"><ClipboardCheck :size="16" /> Assessment</Link>
+                    <Link href="/patients" class="inline-flex h-11 items-center gap-2 rounded-lg border border-[#e5e2d9] bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-[#f9f8f4]"><UsersRound :size="16" /> Data pasien</Link>
                     <Link href="/sessions" class="inline-flex h-11 items-center gap-2 rounded-lg bg-clinic-700 px-4 text-sm font-semibold text-white transition-colors hover:bg-clinic-900"><ArrowUpRight :size="17" /> Laporan sesi</Link>
                 </template>
                 <template v-else>

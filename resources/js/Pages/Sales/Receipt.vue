@@ -83,7 +83,7 @@ function printReceipt() {
                     <div class="flex justify-between border-t border-slate-100 pt-3 text-sm font-bold text-clinic-900"><span>{{ sale.status === 'paid' ? 'Total lunas' : 'Total tagihan' }}</span><span>{{ money(sale.grand_total) }}</span></div>
                     <div v-if="sale.payment" class="flex justify-between text-slate-500"><span>Metode</span><span class="capitalize">{{ sale.payment.method.replace('_', ' ') }}</span></div>
                     <div v-if="sale.payment?.bank_name" class="flex justify-between text-slate-500"><span>Bank pengirim</span><span>{{ sale.payment.bank_name }}</span></div>
-                    <div v-if="sale.payment?.has_proof" class="flex justify-between text-slate-500 print:hidden"><span>Bukti</span><a :href="sale.payment.proof_url" target="_blank" rel="noopener" class="font-semibold text-clinic-700 underline underline-offset-2">Lihat bukti pembayaran</a></div>
+                    <div v-if="sale.payment?.has_proof" class="flex justify-between text-slate-500 print:hidden"><span>Bukti</span><a :href="sale.payment.proof_url || `/payments/${sale.payment.id}/proof`" target="_blank" rel="noopener" class="font-semibold text-clinic-700 underline underline-offset-2">Lihat bukti pembayaran</a></div>
                 </div>
 
                 <form v-if="sale.status !== 'paid'" class="border-t border-slate-100 pt-4" @submit.prevent="recordPayment">

@@ -81,7 +81,7 @@ class DummyPatientSeederTest extends TestCase
         // Anak 7: Naura Salsabila - assessment terjadwal tapi belum dilaksanakan
         $naura = Patient::where('name', 'Naura Salsabila')->firstOrFail();
         $nauraAssessment = Assessment::where('patient_id', $naura->id)->firstOrFail();
-        $this->assertSame('scheduled', $nauraAssessment->status);
+        $this->assertSame('awaiting_payment', $nauraAssessment->status);
         $this->assertNull($nauraAssessment->completed_at);
         $this->assertFalse(PatientPackage::where('patient_id', $naura->id)->exists());
 

@@ -3,8 +3,15 @@ import { computed, ref } from 'vue';
 import { Link, router, useForm, useHttp } from '@inertiajs/vue3';
 import { Eye, Pencil, Plus, Search, UserRoundPlus, X } from '@lucide/vue';
 import MainLayout from '../../Layouts/MainLayout.vue';
+import { paginationLabel } from '../../utils/pagination';
 
-const props = defineProps({ patients: Object, filters: Object, therapyTypes: Array, therapists: Array });
+const props = defineProps({
+    patients: Object,
+    filters: Object,
+    therapyTypes: Array,
+    therapists: Array,
+    canManage: { type: Boolean, default: true },
+});
 const showingForm = ref(false);
 const editingId = ref(null);
 
@@ -246,10 +253,10 @@ const parentNames = (patient) => patient.parents.map((parent) => parent.name).jo
         <header class="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
                 <p class="text-xs font-semibold uppercase tracking-wide text-clinic-700">Data klinik</p>
-                <h1 class="mt-1 text-2xl font-semibold text-clinic-900">Pasien</h1>
-                <p class="mt-2 text-sm text-slate-600">Kelola profil pasien dan informasi keluarga.</p>
+                <h1 class="mt-1 text-2xl font-semibold text-clinic-900">Data pasien</h1>
+                <p class="mt-2 text-sm text-slate-600">{{ canManage ? 'Kelola profil pasien dan informasi keluarga.' : 'Daftar pasien yang ditugaskan kepada Anda.' }}</p>
             </div>
-            <div class="flex flex-wrap gap-2">
+            <div v-if="canManage" class="flex flex-wrap gap-2">
                 <Link href="/therapists" class="inline-flex h-10 items-center justify-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-[#F9F7F5]">Daftar terapis</Link>
                 <button class="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-clinic-700 px-4 text-sm font-semibold text-white hover:bg-clinic-900" @click="showingForm ? resetForm() : openCreateForm()">
                     <component :is="showingForm ? X : Plus" :size="16" />{{ showingForm ? 'Tutup form' : 'Tambah pasien' }}
@@ -257,7 +264,7 @@ const parentNames = (patient) => patient.parents.map((parent) => parent.name).jo
             </div>
         </header>
 
-        <section v-if="showingForm" class="mt-6 rounded-xl border border-slate-200 bg-white p-5 sm:p-6" aria-labelledby="patient-form-heading">
+        <section v-if="canManage && showingForm" class="mt-6 rounded-xl border border-slate-200 bg-white p-5 sm:p-6" aria-labelledby="patient-form-heading">
             <div class="flex items-start gap-3">
                 <span class="grid size-10 shrink-0 place-items-center rounded-lg bg-clinic-50 text-clinic-700"><UserRoundPlus :size="18" /></span>
                 <div>
@@ -375,12 +382,14 @@ const parentNames = (patient) => patient.parents.map((parent) => parent.name).jo
                             <td class="px-4 py-4"><span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="patient.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'">{{ patient.is_active ? 'Aktif' : 'Diarsipkan' }}</span></td>
                             <td class="px-4 py-4"><div class="flex justify-end gap-1">
                                 <button class="icon-button" :aria-label="`Lihat data ${patient.name}`" title="Lihat detail" @click="viewPatientDetails(patient)"><Eye :size="16" /></button>
-                                <button class="icon-button" :aria-label="`Ubah data ${patient.name}`" title="Ubah data" @click="openEditForm(patient)"><Pencil :size="16" /></button>
-                                <button v-if="patient.is_active" class="icon-button text-rose-600 hover:bg-rose-50" :aria-label="`Arsipkan ${patient.name}`" title="Arsipkan pasien" @click="archive(patient)"><X :size="16" /></button>
-                                <button v-else class="rounded-lg px-2.5 text-xs font-semibold text-clinic-700 hover:bg-clinic-50" @click="restore(patient)">Aktifkan</button>
+                                <template v-if="canManage">
+                                    <button class="icon-button" :aria-label="`Ubah data ${patient.name}`" title="Ubah data" @click="openEditForm(patient)"><Pencil :size="16" /></button>
+                                    <button v-if="patient.is_active" class="icon-button text-rose-600 hover:bg-rose-50" :aria-label="`Arsipkan ${patient.name}`" title="Arsipkan pasien" @click="archive(patient)"><X :size="16" /></button>
+                                    <button v-else class="rounded-lg px-2.5 text-xs font-semibold text-clinic-700 hover:bg-clinic-50" @click="restore(patient)">Aktifkan</button>
+                                </template>
                             </div></td>
                         </tr>
-                        <tr v-if="!patients.data.length"><td colspan="6" class="px-5 py-14 text-center"><p class="text-sm font-medium text-slate-700">Belum ada data pasien</p><p class="mt-1 text-xs text-slate-500">Coba ubah pencarian atau tambahkan pasien baru.</p></td></tr>
+                        <tr v-if="!patients.data.length"><td colspan="6" class="px-5 py-14 text-center"><p class="text-sm font-medium text-slate-700">Belum ada data pasien</p><p class="mt-1 text-xs text-slate-500">{{ canManage ? 'Coba ubah pencarian atau tambahkan pasien baru.' : 'Belum ada pasien yang ditugaskan kepada akun terapis Anda.' }}</p></td></tr>
                     </tbody>
                 </table>
             </div>
@@ -389,8 +398,8 @@ const parentNames = (patient) => patient.parents.map((parent) => parent.name).jo
                 <p class="text-xs text-slate-500">Menampilkan {{ patients.from ?? 0 }}–{{ patients.to ?? 0 }} dari {{ patients.total }}</p>
                 <nav class="flex flex-wrap gap-1" aria-label="Halaman pasien">
                     <template v-for="link in patients.links" :key="link.label">
-                        <Link v-if="link.url" :href="link.url" preserve-scroll class="rounded-lg border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'" v-html="link.label" />
-                        <span v-else class="rounded-lg border border-slate-100 px-3 py-2 text-xs text-slate-300" v-html="link.label"></span>
+                        <Link v-if="link.url" :href="link.url" preserve-scroll class="rounded-lg border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'">{{ paginationLabel(link.label) }}</Link>
+                        <span v-else class="rounded-lg border border-slate-100 px-3 py-2 text-xs text-slate-300">{{ paginationLabel(link.label) }}</span>
                     </template>
                 </nav>
             </footer>
@@ -471,7 +480,7 @@ const parentNames = (patient) => patient.parents.map((parent) => parent.name).jo
                         </div>
                     </section>
                 </template>
-                <footer class="flex justify-end border-t border-slate-100 px-5 py-4 sm:px-6"><button class="h-10 rounded-lg bg-clinic-700 px-4 text-sm font-semibold text-white hover:bg-clinic-900" @click="openEditForm(viewingPatient)">Ubah data</button></footer>
+                <footer v-if="canManage" class="flex justify-end border-t border-slate-100 px-5 py-4 sm:px-6"><button class="h-10 rounded-lg bg-clinic-700 px-4 text-sm font-semibold text-white hover:bg-clinic-900" @click="openEditForm(viewingPatient)">Ubah data</button></footer>
             </section>
         </div>
     </MainLayout>

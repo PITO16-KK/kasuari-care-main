@@ -4,11 +4,15 @@ namespace App\Http\Controllers;
 
 use App\Models\Appointment;
 use App\Models\Assessment;
+use App\Models\ParentContact;
 use App\Models\Patient;
+use App\Models\PatientIntakeSubmission;
 use App\Models\Sale;
 use App\Models\TherapistProfile;
 use App\Models\TherapyType;
+use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -22,9 +26,14 @@ use Inertia\Response;
 
 class AssessmentController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): Response
     {
+        $user = $request->user();
         $assessments = Assessment::whereHas('patient')
+            ->when(
+                ! $user->hasAnyRole(['owner', 'front_office']),
+                fn (Builder $query) => $this->scopeTherapistAssessments($query, $user),
+            )
             ->with([
                 'patient:id,patient_code,name',
                 'patient.therapists:id,user_id,specialty',
@@ -67,21 +76,39 @@ class AssessmentController extends Controller
 
     public function create(Request $request): Response
     {
+        $user = $request->user();
+        $canManageAll = $user->hasAnyRole(['owner', 'front_office']);
         $validated = $request->validate([
             'patient_id' => ['nullable', 'integer', Rule::exists('patients', 'id')->where('is_active', true)],
         ]);
 
+        if (! $canManageAll && isset($validated['patient_id'])) {
+            $selectedPatient = Patient::query()->findOrFail((int) $validated['patient_id']);
+            abort_unless($selectedPatient->isAccessibleBy($user), 403);
+        }
+
         $appointments = Appointment::query()
             ->where('status', '!=', 'cancelled')
             ->where('starts_at', '>=', now()->startOfDay())
+            ->when(
+                ! $canManageAll,
+                fn (Builder $query) => $query->whereHas('therapist', fn (Builder $q) => $q->where('user_id', $user->id))
+            )
             ->get(['id', 'therapist_profile_id', 'starts_at', 'ends_at']);
         $scheduledAssessments = Assessment::query()
             ->whereIn('status', ['awaiting_payment', 'paid', 'scheduled'])
             ->where('scheduled_at', '>=', now()->startOfDay())
+            ->when(
+                ! $canManageAll,
+                fn (Builder $query) => $query->whereHas('therapist', fn (Builder $q) => $q->where('user_id', $user->id))
+            )
             ->get(['id', 'therapist_profile_id', 'scheduled_at']);
 
         return Inertia::render('Assessments/Create', [
-            'patients' => Patient::where('is_active', true)->orderBy('name')->get(['id', 'patient_code', 'name']),
+            'patients' => Patient::where('is_active', true)
+                ->accessibleBy($user)
+                ->orderBy('name')
+                ->get(['id', 'patient_code', 'name']),
             'initialPatientId' => isset($validated['patient_id']) ? (int) $validated['patient_id'] : null,
             'services' => DB::table('service_catalog')
                 ->where('is_active', true)
@@ -89,6 +116,7 @@ class AssessmentController extends Controller
                 ->orderBy('name')
                 ->get(['id', 'name', 'price', 'description']),
             'therapists' => TherapistProfile::with('user:id,name')
+                ->when(! $canManageAll, fn (Builder $query) => $query->where('user_id', $user->id))
                 ->orderBy('id')
                 ->get(['id', 'user_id', 'specialty']),
             'appointments' => $appointments,
@@ -98,8 +126,10 @@ class AssessmentController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $user = $request->user();
+        $canManageAll = $user->hasAnyRole(['owner', 'front_office']);
         $data = $request->validate([
-            'patient_id' => ['required', Rule::exists('patients', 'id')->where('is_active', true)],
+            'patient_id' => ['nullable', 'required_without:intake_submission_id', Rule::exists('patients', 'id')->where('is_active', true)],
             'scheduled_at' => ['required', 'date', 'after_or_equal:now'],
             'therapist_profile_id' => ['required', 'exists:therapist_profiles,id'],
             'service_catalog_id' => [
@@ -108,13 +138,19 @@ class AssessmentController extends Controller
                     ->where('is_active', true)
                     ->where('service_type', 'assessment')),
             ],
+            'intake_submission_id' => ['nullable', 'integer', 'exists:patient_intake_submissions,id'],
         ]);
         $startsAt = Carbon::parse($data['scheduled_at']);
         $endsAt = $startsAt->copy()->addMinutes(Assessment::SCHEDULE_DURATION_MINUTES);
 
-        $assessment = DB::transaction(function () use ($data, $request, $startsAt, $endsAt): Assessment {
-            Patient::query()->whereKey($data['patient_id'])->lockForUpdate()->firstOrFail();
-            TherapistProfile::query()->whereKey($data['therapist_profile_id'])->lockForUpdate()->firstOrFail();
+        $assessment = DB::transaction(function () use ($data, $request, $startsAt, $endsAt, $user, $canManageAll): Assessment {
+            $patient = $this->resolveOrCreatePatientForAssessment($data, $request);
+            $therapistProfile = TherapistProfile::query()->whereKey($data['therapist_profile_id'])->lockForUpdate()->firstOrFail();
+
+            if (! $canManageAll) {
+                abort_unless($patient->isAccessibleBy($user) && $therapistProfile->user_id === $user->id, 403);
+            }
+
             $this->ensureTherapistAvailability((int) $data['therapist_profile_id'], $startsAt, $endsAt);
 
             $service = DB::table('service_catalog')
@@ -132,7 +168,7 @@ class AssessmentController extends Controller
             }
 
             $assessment = Assessment::create([
-                'patient_id' => $data['patient_id'],
+                'patient_id' => $patient->id,
                 'therapist_profile_id' => $data['therapist_profile_id'],
                 'scheduled_at' => $startsAt,
                 'created_by' => $request->user()->id,
@@ -140,7 +176,7 @@ class AssessmentController extends Controller
             ]);
             $sale = Sale::create([
                 'invoice_number' => 'INV-'.now()->format('Ymd').'-'.Str::upper(Str::random(6)),
-                'patient_id' => $data['patient_id'],
+                'patient_id' => $patient->id,
                 'cashier_id' => null,
                 'status' => 'pending',
                 'subtotal' => $price,
@@ -159,8 +195,24 @@ class AssessmentController extends Controller
 
             $assessment->update(['sale_id' => $sale->id]);
 
+            if (! empty($data['intake_submission_id'])) {
+                DB::table('patient_intake_submissions')
+                    ->where('id', $data['intake_submission_id'])
+                    ->whereNull('patient_id')
+                    ->update([
+                        'patient_id' => $patient->id,
+                        'verification_status' => 'verified',
+                        'updated_at' => now(),
+                    ]);
+            }
+
             return $assessment;
         });
+
+        if (! empty($data['intake_submission_id'])) {
+            return redirect()->route('patient-intakes.show', $data['intake_submission_id'])
+                ->with('success', "Jadwal assessment berhasil dibuat dengan invoice {$assessment->sale->invoice_number}. Hasil dapat diisi setelah pembayaran.");
+        }
 
         return redirect()->route('assessments.index')
             ->with('success', "Jadwal assessment dibuat dengan invoice {$assessment->sale->invoice_number}. Hasil dapat diisi setelah pembayaran.");
@@ -238,8 +290,10 @@ class AssessmentController extends Controller
         });
     }
 
-    public function complete(Assessment $assessment): Response
+    public function complete(Request $request, Assessment $assessment): Response
     {
+        $this->authorizeTherapistAccess($request->user(), $assessment);
+
         $assessment->load([
             'patient:id,patient_code,name',
             'sale:id,invoice_number,status,grand_total,paid_at',
@@ -281,6 +335,8 @@ class AssessmentController extends Controller
 
     public function update(Request $request, Assessment $assessment): RedirectResponse
     {
+        $this->authorizeTherapistAccess($request->user(), $assessment);
+
         $data = $request->validate([
             'chief_complaint' => ['required', 'string', 'max:3000'],
             'development_history' => ['nullable', 'array'],
@@ -348,8 +404,9 @@ class AssessmentController extends Controller
         }
     }
 
-    public function pdf(Assessment $assessment): \Illuminate\Http\Response
+    public function pdf(Request $request, Assessment $assessment): \Illuminate\Http\Response
     {
+        $this->authorizeTherapistAccess($request->user(), $assessment);
         abort_unless(in_array($assessment->status, ['scheduled', 'completed'], true), 403);
 
         $assessment->load(['patient.parents', 'patient.therapists.user']);
@@ -412,5 +469,129 @@ class AssessmentController extends Controller
                 'therapist_profile_id' => 'Jadwal bentrok: terapis ini sudah menangani anak lain pada waktu tersebut. Silakan pilih waktu atau terapis lain.',
             ]);
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function resolveOrCreatePatientForAssessment(array $data, Request $request): Patient
+    {
+        if (! empty($data['patient_id'])) {
+            return Patient::query()->whereKey($data['patient_id'])->lockForUpdate()->firstOrFail();
+        }
+
+        $submission = PatientIntakeSubmission::query()
+            ->whereKey($data['intake_submission_id'])
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        if ($submission->patient_id !== null) {
+            return Patient::query()->whereKey($submission->patient_id)->lockForUpdate()->firstOrFail();
+        }
+
+        $childName = data_get($submission->child_data, 'child_name')
+            ?? data_get($submission->child_data, 'name');
+
+        if (blank($childName)) {
+            foreach ($submission->other_answers ?? [] as $entry) {
+                $question = (string) ($entry['question'] ?? '');
+                $answer = trim((string) ($entry['answer'] ?? ''));
+
+                if ($answer !== '' && preg_match('/nama\s*anak/i', $question)) {
+                    $childName = $answer;
+                    break;
+                }
+            }
+        }
+
+        $childName = filled($childName) ? trim((string) $childName) : 'Pasien Baru';
+
+        $existingPatient = Patient::query()
+            ->where('is_active', true)
+            ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($childName)])
+            ->lockForUpdate()
+            ->first();
+
+        if ($existingPatient !== null) {
+            return $existingPatient;
+        }
+
+        $rawBirthDate = data_get($submission->child_data, 'birth_date');
+        $birthDate = is_string($rawBirthDate) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawBirthDate)
+            ? $rawBirthDate
+            : null;
+        $address = data_get($submission->child_data, 'current_address')
+            ?? data_get($submission->family_context, 'address');
+
+        $motherContact = (string) (data_get($submission->mother_data, 'contact_details') ?? data_get($submission->mother_data, 'name') ?? '');
+        $fatherContact = (string) (data_get($submission->father_data, 'contact_details') ?? data_get($submission->father_data, 'name') ?? '');
+        $allContactText = $motherContact.' '.$fatherContact.' '.json_encode($submission->other_answers ?? []);
+
+        $primaryWhatsapp = data_get($submission->mother_data, 'phone') ?? data_get($submission->father_data, 'phone');
+        if (blank($primaryWhatsapp) && preg_match('/(?:08|\+628|628)\d{8,13}/', $allContactText, $phoneMatch)) {
+            $primaryWhatsapp = preg_replace('/\D/', '', $phoneMatch[0]);
+            if (str_starts_with((string) $primaryWhatsapp, '628')) {
+                $primaryWhatsapp = '0'.substr((string) $primaryWhatsapp, 2);
+            }
+        }
+
+        $patient = Patient::query()->create([
+            'patient_code' => Patient::nextCode(),
+            'name' => $childName,
+            'birth_date' => $birthDate,
+            'address' => is_string($address) ? $address : null,
+            'primary_whatsapp' => is_string($primaryWhatsapp) ? $primaryWhatsapp : null,
+            'created_by' => $request->user()->id,
+        ]);
+
+        $primaryAssigned = false;
+        foreach (['mother' => $motherContact, 'father' => $fatherContact] as $relation => $contactText) {
+            $trimmed = trim($contactText);
+            if ($trimmed === '') {
+                continue;
+            }
+            $parentName = trim(explode(',', $trimmed)[0]);
+            if ($parentName === '') {
+                continue;
+            }
+            $parent = ParentContact::query()->create([
+                'name' => Str::limit($parentName, 160, ''),
+                'whatsapp' => is_string($primaryWhatsapp) ? $primaryWhatsapp : null,
+            ]);
+            $patient->parents()->attach($parent->id, [
+                'relation' => $relation,
+                'is_primary_contact' => ! $primaryAssigned,
+            ]);
+            $primaryAssigned = true;
+        }
+
+        return $patient;
+    }
+
+    /**
+     * @param  Builder<Assessment>  $query
+     * @return Builder<Assessment>
+     */
+    private function scopeTherapistAssessments(Builder $query, User $user): Builder
+    {
+        return $query->where(function (Builder $assessmentQuery) use ($user): void {
+            $assessmentQuery
+                ->whereHas('therapist', fn (Builder $therapistQuery) => $therapistQuery->where('user_id', $user->id))
+                ->orWhereHas('patient', fn (Builder $patientQuery) => $patientQuery->accessibleBy($user));
+        });
+    }
+
+    private function authorizeTherapistAccess(User $user, Assessment $assessment): void
+    {
+        if ($user->hasAnyRole(['owner', 'front_office'])) {
+            return;
+        }
+
+        $assessment->loadMissing(['therapist', 'patient']);
+
+        $isAssignedTherapist = $assessment->therapist?->user_id === $user->id
+            || ($assessment->patient !== null && $assessment->patient->isAccessibleBy($user));
+
+        abort_unless($isAssignedTherapist, 403);
     }
 }

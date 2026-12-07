@@ -163,6 +163,6 @@ class PaymentHistoryController extends Controller
     {
         $value ??= '';
 
-        return preg_match('/^\s*[=+\-@]/u', $value) === 1 ? "'{$value}" : $value;
+        return preg_match('/^(?:[\t\r]|\s*[=+\-@])/u', $value) === 1 ? "'{$value}" : $value;
     }
 }

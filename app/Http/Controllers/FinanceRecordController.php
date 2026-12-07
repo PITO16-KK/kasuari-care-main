@@ -194,6 +194,10 @@ class FinanceRecordController extends Controller
         $disk = Storage::disk('local');
         abort_unless($proofPath !== null && $disk->exists($proofPath), 404);
 
+        while (ob_get_level() > 0 && ob_get_length() > 0) {
+            ob_clean();
+        }
+
         $response = response()->file($disk->path($proofPath), [
             'Content-Type' => $disk->mimeType($proofPath) ?: 'application/octet-stream',
             'X-Content-Type-Options' => 'nosniff',

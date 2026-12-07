@@ -2,6 +2,7 @@
 import { router } from '@inertiajs/vue3';
 import { AlertCircle, ArrowUpRight, Check, Clock3, Link2, Phone, Search } from '@lucide/vue';
 import MainLayout from '../../Layouts/MainLayout.vue';
+import { paginationLabel } from '../../utils/pagination';
 
 defineProps({ registrations: Object });
 function convert(item) {
@@ -60,7 +61,7 @@ const date = (value) => new Intl.DateTimeFormat('id-ID', { day: 'numeric', month
                     </div>
                 </article>
             </div><div v-else class="grid min-h-[220px] place-items-center text-center"><div><ClipboardList :size="25" class="mx-auto text-slate-300" /><p class="mt-3 text-sm font-semibold text-slate-700">Belum ada pendaftaran</p><p class="mt-1 text-xs text-slate-500">Pendaftaran publik yang masuk akan muncul di sini.</p></div></div>
-            <div v-if="registrations.links?.length > 3" class="flex flex-wrap gap-2 border-t border-slate-100 px-5 py-4"><a v-for="link in registrations.links" :key="link.label" :href="link.url ?? '# '" class="rounded border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600'" v-html="link.label"></a></div>
+            <div v-if="registrations.links?.length > 3" class="flex flex-wrap gap-2 border-t border-slate-100 px-5 py-4"><a v-for="link in registrations.links" :key="link.label" :href="link.url ?? '# '" class="rounded border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600'">{{ paginationLabel(link.label) }}</a></div>
         </section>
     </MainLayout>
 </template>

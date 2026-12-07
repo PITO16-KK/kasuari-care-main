@@ -34,8 +34,6 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:owner|front_office')->group(function () {
         Route::get('/registrations', [RegistrationController::class, 'index'])->name('registrations.index');
         Route::post('/registrations/{registration}/convert', [RegistrationController::class, 'convert'])->name('registrations.convert');
-        Route::get('/patients', [PatientController::class, 'index'])->name('patients.index');
-        Route::get('/patients/{patient}/details', [PatientController::class, 'details'])->name('patients.details');
         Route::post('/patients', [PatientController::class, 'store'])->name('patients.store');
         Route::put('/patients/{patient}', [PatientController::class, 'update'])->name('patients.update');
         Route::delete('/patients/{patient}', [PatientController::class, 'destroy'])->name('patients.destroy');
@@ -64,8 +62,11 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::middleware('role:owner|front_office|therapist')->group(function () {
+        Route::get('/patients', [PatientController::class, 'index'])->name('patients.index');
+        Route::get('/patients/{patient}/details', [PatientController::class, 'details'])->name('patients.details');
         Route::get('/patient-intakes', [PatientIntakeSubmissionController::class, 'index'])->name('patient-intakes.index');
         Route::get('/patient-intakes/{submission}', [PatientIntakeSubmissionController::class, 'show'])->name('patient-intakes.show');
+        Route::get('/patient-intakes/{submission}/pdf', [PatientIntakeSubmissionController::class, 'pdf'])->name('patient-intakes.pdf');
     });
 
     Route::middleware('role:owner|front_office|therapist')->group(function () {
@@ -79,7 +80,6 @@ Route::middleware('auth')->group(function () {
 
     Route::middleware('role:owner|finance|front_office')->group(function () {
         Route::get('/finance/records', [FinanceRecordController::class, 'index'])->name('finance.records');
-        Route::get('/finance/expenses/export', [FinanceRecordController::class, 'exportExpenses'])->name('finance.expenses.export');
         Route::post('/finance/expenses', [FinanceRecordController::class, 'storeExpense'])->name('finance.expenses.store');
         Route::get('/finance/expenses/{clinicExpense}/proof', [FinanceRecordController::class, 'expenseProof'])->name('finance.expenses.proof');
         Route::get('/bills', [SaleController::class, 'bills'])->name('bills.index');
@@ -95,10 +95,19 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::middleware('role:owner')->group(function () {
-        Route::get('/finance/payroll/export', [FinanceRecordController::class, 'exportPayroll'])->name('finance.payroll.export');
         Route::post('/finance/payroll', [FinanceRecordController::class, 'storePayroll'])->name('finance.payroll.store');
         Route::get('/finance/payroll/{therapistPayroll}/proof', [FinanceRecordController::class, 'payrollProof'])->name('finance.payroll.proof');
+        Route::post('/bersihkan-cache', function () {
+            Artisan::call('optimize:clear');
+
+            return '<pre>'.e(Artisan::output()).'</pre><p style="color: green; font-weight: bold; font-family: sans-serif;">✓ Cache Laravel berhasil dibersihkan!</p>';
+        })->name('system.cache.clear');
     });
+
+    Route::get('/panduan-penggunaan', fn () => response()->file(
+        resource_path('views/panduan-penggunaan.html'),
+        ['Content-Type' => 'text/html; charset=utf-8']
+    ))->name('guide');
 
     Route::middleware('role:owner|therapist')->group(function () {
         Route::get('/sessions', [SessionReportController::class, 'index'])->name('sessions.index');
@@ -106,11 +115,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/sessions/{appointment}/report/photo', [SessionReportController::class, 'photo'])->name('sessions.report.photo');
         Route::post('/sessions/{appointment}/report', [SessionReportController::class, 'store'])->name('sessions.report.store');
         Route::put('/sessions/{appointment}/report', [SessionReportController::class, 'update'])->name('sessions.report.update');
+        Route::post('/sessions/assessments/{assessment}/report', [SessionReportController::class, 'storeAssessmentReport'])->name('sessions.assessment.report.store');
+        Route::put('/sessions/assessments/{assessment}/report', [SessionReportController::class, 'updateAssessmentReport'])->name('sessions.assessment.report.update');
     });
-});
-
-Route::get('/bersihkan-cache', function () {
-    Artisan::call('optimize:clear');
-
-    return '<pre>'.Artisan::output().'</pre><p style="color: green; font-weight: bold; font-family: sans-serif;">✓ Cache Laravel berhasil dibersihkan!</p>';
 });

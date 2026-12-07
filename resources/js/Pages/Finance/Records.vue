@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
 import { ArrowUpRight, FileText, Receipt, UsersRound } from '@lucide/vue';
 import MainLayout from '../../Layouts/MainLayout.vue';
+import { paginationLabel } from '../../utils/pagination';
 
 const props = defineProps({
     expenses: Object,
@@ -105,8 +106,12 @@ function submitPayroll() {
     <MainLayout>
         <header>
             <p class="text-xs font-semibold uppercase tracking-wide text-clinic-700">Keuangan</p>
-            <h1 class="mt-1 text-2xl font-semibold text-clinic-900">Pengeluaran dan penggajian</h1>
-            <p class="mt-2 text-sm leading-6 text-slate-600">Catat biaya klinik dan pembayaran gaji terapis. Periode pembukuan berjalan dari tanggal 20 sampai 19 bulan berikutnya.</p>
+            <h1 class="mt-1 text-2xl font-semibold text-clinic-900">
+                {{ canManagePayroll ? 'Pengeluaran dan penggajian' : 'Pengeluaran' }}
+            </h1>
+            <p class="mt-2 text-sm leading-6 text-slate-600">
+                {{ canManagePayroll ? 'Catat biaya klinik dan pembayaran gaji terapis. Periode pembukuan berjalan dari tanggal 20 sampai 19 bulan berikutnya.' : 'Catat biaya klinik. Periode pembukuan berjalan dari tanggal 20 sampai 19 bulan berikutnya.' }}
+            </p>
         </header>
 
         <form class="mt-5 flex flex-col gap-3 rounded-xl border border-[#e9e6de] bg-white p-4 shadow-sm sm:flex-row sm:items-end sm:justify-between" @submit.prevent="applyAccountingPeriod">
@@ -120,7 +125,7 @@ function submitPayroll() {
             </button>
         </form>
 
-        <section class="mt-4 grid gap-3 sm:grid-cols-2" :class="payrollSummary ? 'xl:grid-cols-2' : 'xl:grid-cols-1'" aria-label="Ringkasan pengeluaran periode">
+        <section class="mt-4 grid gap-3" :class="payrollSummary ? 'sm:grid-cols-2' : 'grid-cols-1'" aria-label="Ringkasan pengeluaran periode">
             <article class="rounded-xl border border-[#e9e6de] bg-white p-4 sm:p-5">
                 <p class="text-xs font-medium text-slate-500">Pengeluaran periode <span class="font-normal">({{ expenseSummary?.count ?? 0 }} catatan)</span></p>
                 <p class="mt-1 text-xs text-slate-500">{{ selectedAccountingPeriod }}</p>
@@ -133,7 +138,7 @@ function submitPayroll() {
             </article>
         </section>
 
-        <div class="mt-6 grid gap-5 xl:grid-cols-2">
+        <div class="mt-6 grid gap-5" :class="canManagePayroll ? 'xl:grid-cols-2' : 'xl:grid-cols-1'">
             <section aria-labelledby="expense-form-title" class="rounded-xl border border-[#e9e6de] bg-white p-4 shadow-sm sm:p-5">
                 <div class="flex items-start gap-3">
                     <span class="grid size-10 shrink-0 place-items-center rounded-lg bg-clinic-50 text-clinic-700" aria-hidden="true"><Receipt :size="19" /></span>
@@ -269,8 +274,8 @@ function submitPayroll() {
 
             <nav v-if="expenses?.links?.length > 3" aria-label="Halaman riwayat pengeluaran" class="flex flex-wrap justify-center gap-1 border-t border-slate-100 px-4 py-3">
                 <template v-for="link in expenses.links" :key="link.label">
-                    <Link v-if="link.url" :href="link.url" preserve-scroll class="rounded-md border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'" v-html="link.label" />
-                    <span v-else class="rounded-md border border-slate-100 px-3 py-2 text-xs text-slate-300" v-html="link.label"></span>
+                    <Link v-if="link.url" :href="link.url" preserve-scroll class="rounded-md border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'">{{ paginationLabel(link.label) }}</Link>
+                    <span v-else class="rounded-md border border-slate-100 px-3 py-2 text-xs text-slate-300">{{ paginationLabel(link.label) }}</span>
                 </template>
             </nav>
         </section>
@@ -304,8 +309,8 @@ function submitPayroll() {
 
             <nav v-if="payrolls?.links?.length > 3" aria-label="Halaman riwayat penggajian" class="flex flex-wrap justify-center gap-1 border-t border-slate-100 px-4 py-3">
                 <template v-for="link in payrolls.links" :key="link.label">
-                    <Link v-if="link.url" :href="link.url" preserve-scroll class="rounded-md border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'" v-html="link.label" />
-                    <span v-else class="rounded-md border border-slate-100 px-3 py-2 text-xs text-slate-300" v-html="link.label"></span>
+                    <Link v-if="link.url" :href="link.url" preserve-scroll class="rounded-md border px-3 py-2 text-xs" :class="link.active ? 'border-clinic-700 bg-clinic-700 text-white' : 'border-slate-200 text-slate-600 hover:bg-slate-50'">{{ paginationLabel(link.label) }}</Link>
+                    <span v-else class="rounded-md border border-slate-100 px-3 py-2 text-xs text-slate-300">{{ paginationLabel(link.label) }}</span>
                 </template>
             </nav>
         </section>

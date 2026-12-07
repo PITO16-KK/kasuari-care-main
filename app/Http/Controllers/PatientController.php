@@ -9,6 +9,7 @@ use App\Models\TherapyType;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -18,6 +19,8 @@ class PatientController extends Controller
 {
     public function index(Request $request): Response
     {
+        $user = $request->user();
+        $canManage = $user->hasAnyRole(['owner', 'front_office']);
         $therapyTypes = TherapyType::query()
             ->where('is_active', true)
             ->whereIn('code', ['OT', 'TW', 'FT'])
@@ -26,6 +29,7 @@ class PatientController extends Controller
         $therapyTypeCodes = $therapyTypes->pluck('code', 'id')->all();
         $patients = Patient::query()
             ->with(['parents:id,name,whatsapp', 'therapists:id,user_id,specialty'])
+            ->accessibleBy($user)
             ->when($request->string('q')->trim()->value(), fn ($query, $term) => $query
                 ->where(fn ($query) => $query->where('name', 'like', "%{$term}%")
                     ->orWhere('patient_code', 'like', "%{$term}%")))
@@ -61,11 +65,13 @@ class PatientController extends Controller
             'filters' => $request->only('q', 'status'),
             'therapyTypes' => $therapyTypes,
             'therapists' => $therapists,
+            'canManage' => $canManage,
         ]);
     }
 
     public function details(Request $request, Patient $patient): JsonResponse
     {
+        abort_unless($patient->isAccessibleBy($request->user()), 403);
         $packages = DB::table('patient_packages')
             ->join('package_catalog', 'package_catalog.id', '=', 'patient_packages.package_catalog_id')
             ->where('patient_packages.patient_id', $patient->id)
@@ -120,7 +126,7 @@ class PatientController extends Controller
             ];
         });
 
-        $sessions = $patient->appointments()
+        $appointmentSessions = $patient->appointments()
             ->where('attendance_status', 'present')
             ->where('status', '!=', 'cancelled')
             ->with([
@@ -129,14 +135,14 @@ class PatientController extends Controller
                 'report:id,appointment_id,activities,parent_notes,homework,submitted_at',
             ])
             ->orderByDesc('starts_at')
-            ->paginate(15, [
+            ->get([
                 'appointments.id',
                 'appointments.patient_id',
                 'appointments.therapy_type_id',
                 'appointments.therapist_profile_id',
                 'appointments.starts_at',
-            ], 'page', max(1, $request->integer('page', 1)))
-            ->through(fn ($appointment): array => [
+            ])
+            ->map(fn ($appointment): array => [
                 'id' => $appointment->id,
                 'starts_at' => $appointment->starts_at?->toIso8601String(),
                 'therapy_name' => $appointment->therapyType?->name,
@@ -148,6 +154,54 @@ class PatientController extends Controller
                     'submitted_at' => $appointment->report?->submitted_at?->toIso8601String(),
                 ],
             ]);
+
+        $assessmentSessions = $patient->assessments()
+            ->whereIn('status', ['awaiting_payment', 'paid', 'scheduled', 'completed'])
+            ->where(function ($query): void {
+                $query->whereNull('attendance_status')
+                    ->orWhere('attendance_status', '!=', 'absent');
+            })
+            ->with([
+                'therapist.user:id,name',
+                'sale.lines:id,sale_id,description',
+            ])
+            ->orderByDesc('scheduled_at')
+            ->get()
+            ->map(function ($assessment): array {
+                $hasNotes = filled($assessment->summary) || filled($assessment->chief_complaint) || filled($assessment->referral_notes);
+                $isCompleted = $assessment->status === 'completed' || $assessment->attendance_status === 'present';
+                $startsAt = $assessment->scheduled_at ?? $assessment->completed_at ?? $assessment->created_at;
+
+                return [
+                    'id' => 'assessment-'.$assessment->id,
+                    'starts_at' => $startsAt?->toIso8601String(),
+                    'therapy_name' => $assessment->sale?->lines->first()?->description ?? 'Assessment & Konsultasi',
+                    'therapist_name' => $assessment->therapist?->user?->name,
+                    'status' => $assessment->status,
+                    'attendance_status' => $assessment->attendance_status,
+                    'report' => ($hasNotes || $isCompleted) ? [
+                        'activities' => $assessment->summary ?: ($assessment->chief_complaint ?: 'Sesi assessment'),
+                        'parent_notes' => $assessment->summary ? $assessment->chief_complaint : null,
+                        'homework' => $assessment->referral_notes,
+                        'submitted_at' => ($assessment->completed_at ?? $assessment->updated_at)?->toIso8601String(),
+                    ] : null,
+                ];
+            });
+
+        $allSessions = $appointmentSessions
+            ->concat($assessmentSessions)
+            ->sortByDesc(fn (array $session): int => $session['starts_at'] ? strtotime($session['starts_at']) : 0)
+            ->values();
+
+        $perPage = 15;
+        $currentPage = max(1, $request->integer('page', 1));
+        $sessions = new LengthAwarePaginator(
+            $allSessions->forPage($currentPage, $perPage)->values(),
+            $allSessions->count(),
+            $perPage,
+            $currentPage,
+            ['path' => $request->url(), 'query' => $request->query()]
+        );
 
         return response()->json([
             'packages' => $packages,
